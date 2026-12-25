@@ -115,7 +115,7 @@ def _dshroot_json_text() -> str:
 
 def ensure_root_profile() -> None:
     """Create the root router profile under the root DSH_HOME if missing."""
-    profile_dir = paths.root_home() / "profiles" / paths.root_profile_name()
+    profile_dir = paths.root_home() / "profiles" / paths.ROOT_PROFILE
     if profile_dir.exists():
         return
     paths.root_home().mkdir(parents=True, exist_ok=True)
@@ -123,7 +123,7 @@ def ensure_root_profile() -> None:
     result = subprocess.run(
         [
             str(paths.dsh_bin()),
-            "--profile", paths.root_profile_name(),
+            "--profile", paths.ROOT_PROFILE,
             "--from-default-profile", "acp",
             "--dump-config",
         ],

@@ -59,5 +59,19 @@ def test_compact_tool_is_callable(root_client, workspace):
     assert root_client.tool_called(session, "compact"), (
         "compact not called: " + root_client.session_texts(session)[-500:]
     )
-    assert "NO_COMPACT" not in root_client.session_texts(session)
+    text = root_client.session_texts(session)
+    assert "NO_COMPACT" not in text
+    assert "cheduled" in text, f"reply does not mention scheduling: {text[-400:]}"
+
+    # The compaction runs on the agent's transition to idle and reports to
+    # the child's stderr. Give the summarization model call some time.
+    import time
+
+    outcome = ""
+    for _ in range(30):
+        time.sleep(2)
+        outcome = "\n".join(ctl.logs(session, tail=30).get("lines", []))
+        if "freehand-compact] Compacted" in outcome or "compaction failed" in outcome:
+            break
+    assert "freehand-compact] Compacted" in outcome, f"outcome: {outcome[-400:]}"
     root_client.request("session/close", {"sessionId": session}, timeout=180)

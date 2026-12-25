@@ -6,19 +6,28 @@
  * compaction seam (the same machinery as the human `/compact` command) to
  * the model. With `compaction-basic: {auto: false}` the decision is entirely
  * the model's: nothing compacts until it calls this tool.
+ *
+ * Compaction is an idle-session operation — it cannot run inside the tool
+ * call (the agent is mid-turn). The tool only records the request; the
+ * plugin executes it on the agent's next transition to idle and reports the
+ * outcome to the child's stderr (observable through `freehand-dsh logs`).
  */
 export const name = 'freehand-compact'
 
-export const inject = ['tools', 'compaction']
+export const inject = ['tools', 'compaction', 'agents']
 
 export function apply(ctx) {
+  const pending = new Set()
+  const compactionAbort = new AbortController()
+
   ctx.tools.register({
     name: 'compact',
     description:
       'Rewrite your context into a summary: condenses the older conversation '
       + 'history into a checkpoint and keeps only recent messages. Call this '
-      + 'when you judge your context too heavy or cluttered — the decision is '
-      + 'yours. Takes no arguments.',
+      + 'once when you judge your context too heavy or cluttered — the '
+      + 'decision is yours. Takes no arguments. The compaction itself runs '
+      + 'when this turn finishes; its outcome is reported in the session log.',
     parameters: {
       type: 'object',
       properties: {},
@@ -31,25 +40,40 @@ export function apply(ctx) {
       if (exec.agent === undefined) {
         throw new Error('compact: no agent in this execution')
       }
-      try {
-        const result = await ctx.compaction.compactNow(
-          exec.agent, exec.signal, 'freehand-compact',
-        )
-        if (result === null) return 'No compactable history yet.'
-        return `Compacted ${result.shadowedSeqs.length} history items `
-          + `(~${result.shadowedTokenCount} tokens). Your older context is now a summary; `
-          + 'continue the task from the messages that follow.'
-      } catch (error) {
-        if (exec.signal.aborted) return 'Compaction cancelled.'
-        const message = String(error?.message ?? error)
-        if (/busy/i.test(message)) {
-          return 'Compaction is unavailable: another compaction is active or the agent is not idle. Try again later.'
-        }
-        if (/summary/i.test(message)) {
-          return 'Compaction could not produce a useful summary; nothing was replaced.'
-        }
-        throw error
-      }
+      pending.add(exec.agent)
+      return 'Compaction scheduled: your older context will be condensed into '
+        + 'a summary as soon as this turn finishes.'
     },
   })
+
+  ctx.on('agent/status', (payload) => {
+    try {
+      const agent = payload?.agent ?? payload
+      const status = payload?.status
+      if (status !== 'idle' || !pending.has(agent)) return
+      pending.delete(agent)
+      console.error('[freehand-compact] running compaction on idle agent')
+      ctx.compaction.compactNow(agent, compactionAbort.signal, 'freehand-compact')
+        .then((result) => {
+          if (result === null) {
+            console.error('[freehand-compact] no compactable history yet')
+            return
+          }
+          console.error(`[freehand-compact] Compacted ${result.shadowedSeqs.length} `
+            + `history items (~${result.shadowedTokenCount} tokens)`)
+        })
+        .catch((error) => {
+          console.error(`[freehand-compact] compaction failed: ${String(error?.message ?? error)}`)
+        })
+    } catch (error) {
+      console.error(`[freehand-compact] status handling failed: ${String(error?.message ?? error)}`)
+    }
+  })
+
+  // ctx.effect(fn) runs fn as the effect body; the RETURNED function is the
+  // disposer — aborting any still-running compaction at plugin unload.
+  ctx.effect(() => () => {
+    pending.clear()
+    compactionAbort.abort()
+  }, 'freehand-compact.pending')
 }

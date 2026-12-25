@@ -1,14 +1,16 @@
 """Path and URL resolution for freehand-dsh.
 
 Every location is derived here, environment override first. Tests point the
-whole toolkit at a scratch stand by setting ``FREEHAND_DSH_STATE`` and
-``FREEHAND_DSH_HOME_CONFIG``.
+whole toolkit at a scratch stand by setting ``FREEHAND_DSH_STATE``.
 """
 
 import os
 from pathlib import Path
 
 TOOLKIT_NAME = "freehand-dsh"
+
+ROOT_PROFILE = "freehand-dsh-root"
+SEED_PROFILE = "freehand-dsh"
 
 
 def repo_root() -> Path:
@@ -21,7 +23,7 @@ def repo_root() -> Path:
 
 
 def state_dir() -> Path:
-    """Runtime state root (vendor, root home, market). Config-free, writable."""
+    """Toolkit runtime state (vendor, test root home, market, sockets)."""
     env = os.environ.get("FREEHAND_DSH_STATE")
     if env:
         return Path(env).resolve()
@@ -29,16 +31,12 @@ def state_dir() -> Path:
     return Path(xdg) / "freehand-dsh"
 
 
-def home_config_path() -> Path:
-    """HOME layer: the global default patch every session child receives."""
-    env = os.environ.get("FREEHAND_DSH_HOME_CONFIG")
-    if env:
-        return Path(env).resolve()
-    return Path.home() / ".dsh" / "freehand-dsh" / "patch.yml"
-
-
 def root_home() -> Path:
-    """DSH_HOME of the root router process (registry, pilot, root profile)."""
+    """DSH_HOME of the root router process (registry, pilot, root profile).
+
+    In production the root runs with the user's default dsh home (no env
+    needed); the tests point this at the scratch stand.
+    """
     return state_dir() / "home"
 
 
@@ -93,12 +91,14 @@ def presets_dir() -> Path:
     return repo_root() / "presets"
 
 
-def root_overlay_path() -> Path:
-    return presets_dir() / "root-overlay.yml"
+def seed_profile_patch_preset() -> Path:
+    """Preset template for the seed profile's patch (the global default)."""
+    return presets_dir() / "profiles" / f"{SEED_PROFILE}.patch.yml"
 
 
-def root_profile_name() -> str:
-    return "freehand-dsh-root"
+def root_profile_patch_preset() -> Path:
+    """Preset template for the root router profile's patch."""
+    return presets_dir() / "profiles" / f"{ROOT_PROFILE}.patch.yml"
 
 
 def root_registry_path() -> Path:
@@ -106,7 +106,7 @@ def root_registry_path() -> Path:
 
 
 def sock_path() -> Path:
-    """Control socket of the root router (set into its env at launch)."""
+    """Control socket of the root router (default needs no env at all)."""
     env = os.environ.get("FREEHAND_DSH_SOCK")
     if env:
         return Path(env)
@@ -123,10 +123,9 @@ def vendor_env() -> dict:
 
 
 def root_env() -> dict:
-    """Full environment for launching the root router process."""
+    """Environment for launching the root router in the TEST stand."""
     env = vendor_env()
     env["DSH_HOME"] = str(root_home())
-    env["FREEHAND_DSH_HOME_CONFIG"] = str(home_config_path())
     # FreeHand: no sandbox, no approval prompts for the root and its pilot.
     env["DSH_PERMISSION_MODE"] = "danger-full-access"
     env["FREEHAND_DSH_SOCK"] = str(sock_path())

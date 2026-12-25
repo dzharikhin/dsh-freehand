@@ -15,7 +15,8 @@ def test_status_reports_the_running_root(root_client):
     assert info["liveSessions"] >= 0
     assert info["knownSessions"] >= 0
     assert info["dshHome"]
-    assert info["homeConfig"]
+    assert info["seedProfile"] == "freehand-dsh"
+    assert "freehand-dsh" in info["seedPatch"]
 
 
 def test_ctl_session_is_visible_to_acp(root_client, workspace):

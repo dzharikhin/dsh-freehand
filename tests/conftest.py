@@ -1,30 +1,33 @@
-"""Test stand: vendor install, local market, HOME config, project workspace.
+"""Test stand: vendor install, scripts/setup.sh, local market, project scaffold.
 
 The whole toolkit is pointed at a scratch stand (``/tmp/opencode/fh-stand`` by
 default) through the ``FREEHAND_DSH_*`` env overrides resolved in
-``freehand_dsh.paths``. Tests drive the real root router over ACP with real
-LLM turns (zai / glm-5.3), so they are skipped without ``ZAI_TOKEN``.
+``freehand_dsh.paths``. The stand is built by the SAME scripts the README
+documents (``scripts/setup.sh``, ``scripts/project-init.sh``), so the tests
+verify the documented setup path. Tests drive the real root router over ACP
+with real LLM turns (zai / glm-5.3), so they are skipped without
+``ZAI_TOKEN``.
 """
 
 import json
-import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+REPO = Path(__file__).resolve().parents[1]
 STAND = Path(os.environ.get("FH_TEST_STAND", "/tmp/opencode/fh-stand"))
 ENV_FILE = Path(os.environ.get("FH_TEST_ENV_FILE", "/home/root/.config/opencode/.env"))
 
 os.environ.setdefault("FREEHAND_DSH_STATE", str(STAND))
-os.environ.setdefault("FREEHAND_DSH_HOME_CONFIG", str(STAND / "home-config" / "patch.yml"))
-os.environ.setdefault("FREEHAND_DSH_REPO", str(Path(__file__).resolve().parents[1]))
+os.environ.setdefault("FREEHAND_DSH_REPO", str(REPO))
 os.environ.setdefault("FREEHAND_DSH_SOCK", str(STAND / "ctl.sock"))
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(REPO / "src"))
 
-from freehand_dsh import cli, market, paths, vendor  # noqa: E402
+from freehand_dsh import paths, vendor  # noqa: E402
 from freehand_dsh.acp import AcpClient, read_env_file  # noqa: E402
 
 
@@ -38,6 +41,16 @@ def stand():
     return STAND
 
 
+def _run_script(script: str, env_extra: dict, args: list | None = None) -> None:
+    env = paths.vendor_env()
+    env.update(env_extra)
+    result = subprocess.run(
+        ["bash", str(REPO / "scripts" / script, ), *(args or [])],
+        env=env, capture_output=True, text=True, timeout=600,
+    )
+    assert result.returncode == 0, f"{script} failed:\n{result.stdout[-1500:]}\n{result.stderr[-1500:]}"
+
+
 @pytest.fixture(scope="session")
 def market_setup(stand):
     """Local market (rebuilt fresh each run) with dsh-proto-dice published."""
@@ -46,11 +59,12 @@ def market_setup(stand):
     market_dir = paths.market_dir()
     if market_dir.exists():
         shutil.rmtree(market_dir)
-    dice = paths.repo_root() / "examples" / "dsh-proto-dice"
+    dice = REPO / "examples" / "dsh-proto-dice"
     port = _bind_port()
     registry_base = paths.market_registry_base(port)
-    market.publish(dice, market_dir, registry_base)
-    server, bound = market.start_server_thread(market_dir, port)
+    market_module = __import__("freehand_dsh.market", fromlist=["publish"])
+    market_module.publish(dice, market_dir, registry_base)
+    server, bound = market_module.start_server_thread(market_dir, port)
     os.environ["FREEHAND_DSH_MARKET_PORT"] = str(bound)
     os.environ["FREEHAND_DSH_MARKET_INDEX"] = f"http://127.0.0.1:{bound}/index.json"
     dice_version = json.loads((dice / "package.json").read_text())["version"]
@@ -75,16 +89,25 @@ def _bind_port() -> int:
 
 
 @pytest.fixture(scope="session")
-def home_config(stand, market_setup):
-    """HOME layer rendered against the running market (refreshed every run)."""
-    return cli.render_home_config(force=True)
+def profiles_setup(stand, market_setup):
+    """Run scripts/setup.sh against the stand (the documented machine setup)."""
+    _run_script("setup.sh", {
+        "DSH_HOME": str(stand / "home"),
+        "FREEHAND_DSH_REPO": str(REPO),
+        "FREEHAND_DSH_PNPM": str(paths.pnpm_bin()),
+        "FREEHAND_DSH_MARKET_INDEX": os.environ["FREEHAND_DSH_MARKET_INDEX"],
+        "FREEHAND_DSH_SOCK": str(STAND / "ctl.sock"),
+    })
+    return paths.root_home() / "profiles"
 
 
 @pytest.fixture(scope="session")
-def workspace(home_config, tmp_path_factory):
-    """Fresh project with the .dsh/ scaffold (contract, project patch, npmrc)."""
+def workspace(profiles_setup, market_setup, tmp_path_factory):
+    """Fresh project scaffolded by scripts/project-init.sh (the documented way)."""
     ws = tmp_path_factory.mktemp("fh-ws")
-    cli.init_project(ws, force=False)
+    _run_script("project-init.sh", {
+        "FREEHAND_DSH_MARKET_REGISTRY": f"http://127.0.0.1:{os.environ['FREEHAND_DSH_MARKET_PORT']}/npm/",
+    }, args=[str(ws)])
     return ws
 
 
@@ -99,8 +122,8 @@ def credentials():
 
 
 @pytest.fixture(scope="session")
-def root_env(home_config, credentials):
-    """Launch environment for the root router process."""
+def root_env(profiles_setup, credentials):
+    """Launch environment for the root router process (plain dsh, no wrapper)."""
     env = paths.root_env()
     env["ZAI_TOKEN"] = credentials
     env.setdefault("ZAI_API_KEY", credentials)
@@ -112,8 +135,7 @@ def root_client(root_env):
     """One root router ACP connection shared by the whole test session."""
     command = [
         str(paths.dsh_bin()),
-        "--profile", paths.root_profile_name(),
-        "--patch", str(paths.root_overlay_path()),
+        "--profile", paths.ROOT_PROFILE,
     ]
     client = AcpClient(
         command, root_env,

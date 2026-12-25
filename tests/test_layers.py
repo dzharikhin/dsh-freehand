@@ -1,15 +1,15 @@
 """M1: the FreeHand preset reaches every session child.
 
-- Composition (no LLM): ``--dump-config`` with HOME + project patches shows
-  the preset rows — plan-mode off, extra tools off, compaction manual,
-  persona complete, plugin tools on.
+- Composition (no LLM): ``--dump-config`` with the seed profile patch +
+  project patch shows the preset rows — plan-mode off, extra tools off,
+  compaction manual, persona complete, plugin tools on.
 - Contract (LLM): every session sees the layer contract (a managed block in
   the project's AGENTS.md) in its workspace instructions — verified in the
   durable session store, not just the model's answer.
 - Tool surface (LLM): the model lists its tools — bash (+ jobs) plus the
   plugin tools, nothing else model-facing.
-- Read-only HOME (LLM): the home layer is config; making it read-only must
-  not block sessions (the project layer keeps working).
+- Read-only seed (LLM): the seed profile patch is config; making it
+  read-only must not block sessions (the project layer keeps working).
 """
 
 import re
@@ -31,14 +31,15 @@ BANNED_TOOLS = [
 ]
 
 
-def _composed_rows(home_config, workspace) -> dict:
+def _composed_rows(workspace) -> dict:
     """Rows of the composed config a session child would boot with."""
     profile = "preset-probe"
     profile_dir = paths.root_home() / "profiles" / profile
     args = [str(paths.dsh_bin()), "--profile", profile]
     if not profile_dir.exists():
         args += ["--from-default-profile", "acp"]
-    args += ["--patch", str(home_config)]
+    seed_patch = paths.root_home() / "profiles" / paths.SEED_PROFILE / "cordis.patch.yml"
+    args += ["--patch", str(seed_patch)]
     project_patch = workspace / ".dsh" / "cordis.patch.yml"
     if project_patch.exists():
         args += ["--patch", str(project_patch)]
@@ -55,8 +56,8 @@ def _composed_rows(home_config, workspace) -> dict:
     return rows
 
 
-def test_composition_matches_freehand_preset(home_config, workspace):
-    rows = _composed_rows(home_config, workspace)
+def test_composition_matches_freehand_preset(workspace):
+    rows = _composed_rows(workspace)
 
     off = [
         "plan-mode", "tool-skill", "repeat-tool-reminder", "tool-result-pruner",
@@ -82,6 +83,8 @@ def test_composition_matches_freehand_preset(home_config, workspace):
     assert "You are a coding agent." in rows["freehand-persona"]
     assert "llm-pi-ai-zai" in rows
     assert "maxBytes: 65536" in rows["agent-instructions"]
+    assert "plugins/meter/index.js" in rows["freehand-meter"]
+    assert "plugins/compact/index.js" in rows["freehand-compact"]
 
 
 def test_contract_visible_to_session(root_client, workspace):
@@ -106,15 +109,16 @@ def test_tool_surface_is_minimal(root_client, workspace):
         assert banned not in text, f"banned tool {banned} present:\n{text}"
 
 
-def test_readonly_home_does_not_block_sessions(root_client, workspace, home_config):
-    # The HOME layer is config, not state: a read-only home config must not
+def test_readonly_seed_does_not_block_sessions(root_client, workspace):
+    # The seed profile patch is config, not state: a read-only file must not
     # stop sessions (their runtime state lives in .dsh/state). NB: running as
     # root, file modes do not block writes — this asserts the boot path.
-    mode = home_config.stat().st_mode
+    seed_patch = paths.root_home() / "profiles" / paths.SEED_PROFILE / "cordis.patch.yml"
+    mode = seed_patch.stat().st_mode
     try:
-        home_config.chmod(0o444)
+        seed_patch.chmod(0o444)
         session = new_session(root_client, workspace)
         root_client.prompt(session, "Reply with exactly: RO-OK", timeout=600)
         assert "RO-OK" in root_client.session_texts(session)
     finally:
-        home_config.chmod(mode)
+        seed_patch.chmod(mode)

@@ -37,8 +37,12 @@ import { join } from 'node:path'
 export const name = 'acp-sandbox'
 
 const ROOT_DSH_HOME = process.env.DSH_HOME ?? join(homedir(), '.dsh')
-const HOME_CONFIG = process.env.FREEHAND_DSH_HOME_CONFIG
-  ?? join(homedir(), '.dsh', 'freehand-dsh', 'patch.yml')
+// The seed profile carries the FreeHand preset; the router passes its patch
+// to every child as the first overlay (the project patch, when present, is
+// second and wins). Edit ~/.dsh/profiles/freehand-dsh/cordis.patch.yml to
+// change the global default for all NEW sessions.
+const SEED_PROFILE = process.env.FREEHAND_DSH_SEED_PROFILE ?? 'freehand-dsh'
+const SEED_PATCH = join(ROOT_DSH_HOME, 'profiles', SEED_PROFILE, 'cordis.patch.yml')
 const SOCK_PATH = process.env.FREEHAND_DSH_SOCK ?? ''
 const REGISTRY_PATH = join(ROOT_DSH_HOME, 'sandbox-registry.json')
 const LOG_DIR = join(ROOT_DSH_HOME, 'logs', 'sandbox-children')
@@ -60,7 +64,7 @@ const dshEntry = () => process.argv[1]
 const projectLayout = (cwd) => {
   const state = join(cwd, '.dsh', 'state')
   const patches = []
-  if (existsSync(HOME_CONFIG)) patches.push(HOME_CONFIG)
+  if (existsSync(SEED_PATCH)) patches.push(SEED_PATCH)
   const project = join(cwd, '.dsh', 'cordis.patch.yml')
   if (existsSync(project)) patches.push(project)
   return { state, patches }
@@ -217,7 +221,7 @@ export function apply(ctx, config = {}) {
   const ensurePilot = async () => {
     if (pilot !== undefined) return pilot
     const profile = 'fh-pilot'
-    const patches = existsSync(HOME_CONFIG) ? [HOME_CONFIG] : []
+    const patches = existsSync(SEED_PATCH) ? [SEED_PATCH] : []
     if (!existsSync(join(ROOT_DSH_HOME, 'profiles', profile))) await createProfile(profile, ROOT_DSH_HOME)
     pilot = wire(new Child(profile, ROOT_DSH_HOME, patches))
     pilotInitialize = await pilot.request('initialize', { protocolVersion: 1, clientCapabilities: {} }, BOOT_TIMEOUT)
@@ -289,7 +293,8 @@ export function apply(ctx, config = {}) {
   const statusCore = () => ({
     pid: process.pid,
     dshHome: ROOT_DSH_HOME,
-    homeConfig: HOME_CONFIG,
+    seedProfile: SEED_PROFILE,
+    seedPatch: SEED_PATCH,
     sock: SOCK_PATH || null,
     liveSessions: children.size,
     knownSessions: registry.size,
@@ -559,5 +564,7 @@ export function apply(ctx, config = {}) {
     logLine('sandbox-exit', { children: children.size })
     return Promise.resolve()
   }
-  ctx.effect(() => disposeAll, 'acp-sandbox.children')
+  // ctx.effect(fn) runs fn as the effect body; the RETURNED function is the
+  // disposer — so the body only hands back the cleanup.
+  ctx.effect(() => () => disposeAll(), 'acp-sandbox.children')
 }
