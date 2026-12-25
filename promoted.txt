@@ -1,0 +1,3 @@
+# Promoted plugins: one package name per line (npm name, optional @version).
+# Run `pnpm add <name>@<version>` in .dsh first; the router wires the tool
+# into every session (this file is watched live).

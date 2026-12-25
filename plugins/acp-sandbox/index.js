@@ -30,10 +30,10 @@ import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
 import { createInterface } from 'node:readline'
 import { createHash, randomUUID } from 'node:crypto'
-import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, unlinkSync, watch, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 export const name = 'acp-sandbox'
 
@@ -56,6 +56,11 @@ const SOCK_PATH = process.env.FREEHAND_DSH_SOCK
   ?? join(process.env.XDG_RUNTIME_DIR ?? '/tmp',
     `dsh-freehand-${createHash('sha1').update(realpathSync(REPO_ROOT)).digest('hex').slice(0, 8)}.sock`)
 const SOCK_POINTER = join(STATE_DIR, 'root.sock')
+// Promotion list: sessions append package NAMES (never YAML — the router
+// generates the patch rows), one per line; `pnpm add` puts the code into
+// the clone's node_modules first.
+const PROMOTED_LIST = join(REPO_ROOT, 'promoted.txt')
+const GENERATED_PATCH = join(STATE_DIR, 'promoted.generated.patch.yml')
 
 const BOOT_TIMEOUT = 240_000
 const CALL_TIMEOUT = 120_000
@@ -71,13 +76,50 @@ const logLine = (kind, data) => {
 const dshEntry = () => process.argv[1]
 
 /**
+ * Regenerate the promotions overlay from promoted.txt. Every name actually
+ * installed in the clone's node_modules becomes one insert row with an
+ * absolute file URL (a relative path would anchor beside this generated
+ * file, which lives in state/). Deterministic: sessions never write YAML —
+ * a typo in a name is logged and skipped, not fatal.
+ */
+const promotedPatchFile = () => {
+  mkdirSync(STATE_DIR, { recursive: true })
+  const rows = []
+  if (existsSync(PROMOTED_LIST)) {
+    for (const raw of readFileSync(PROMOTED_LIST, 'utf8').split('\n')) {
+      const line = raw.trim()
+      if (!line || line.startsWith('#')) continue
+      const name = !line.startsWith('@') && line.lastIndexOf('@') > 0
+        ? line.slice(0, line.lastIndexOf('@'))
+        : line
+      const entry = join(REPO_ROOT, 'node_modules', name, 'lib', 'index.js')
+      if (!existsSync(entry)) {
+        logLine('promoted-missing', { name })
+        continue
+      }
+      const id = `tool-${name}`.replace(/[^a-zA-Z0-9-]/g, '-')
+      rows.push(`- insert:\n    - id: ${id}\n      name: ${pathToFileURL(entry).href}\n`)
+    }
+  }
+  const body = rows.length === 0 ? '[]\n' : rows.join('')
+  if (!existsSync(GENERATED_PATCH) || readFileSync(GENERATED_PATCH, 'utf8') !== body) {
+    writeFileSync(GENERATED_PATCH, body)
+    logLine('promoted-regenerated', { rows: rows.length })
+  }
+  return GENERATED_PATCH
+}
+
+/**
  * Child launch layout: the user's home patch first, the clone's own patch
- * (FreeHand preset + project rows) last — later overlays win.
+ * (FreeHand preset + project rows) last — later overlays win. The generated
+ * promotions overlay is always present, so every child watches it and HMR
+ * delivers new promotions into running sessions.
  */
 const layout = () => {
   const patches = []
   if (existsSync(USER_HOME_PATCH)) patches.push(USER_HOME_PATCH)
   if (existsSync(PROJECT_PATCH)) patches.push(PROJECT_PATCH)
+  patches.push(promotedPatchFile())
   return { state: STATE_DIR, patches }
 }
 
@@ -178,6 +220,23 @@ class Child {
 
 export function apply(ctx, config = {}) {
   mkdirSync(LOG_DIR, { recursive: true })
+
+  // The promotions overlay exists from the moment the router boots (so every
+  // child watches it), and promoted.txt changes regenerate it — dsh's HMR
+  // then reloads the running sessions that watch the generated file.
+  let promotedWatcher
+  try {
+    if (!existsSync(PROMOTED_LIST)) {
+      writeFileSync(PROMOTED_LIST,
+        '# Promoted plugins: one package name per line (npm name, optional @version).\n'
+        + '# Run `pnpm add <name>@<version>` in .dsh first; the router wires the tool\n'
+        + '# into every session (this file is watched live).\n')
+    }
+    promotedPatchFile()
+    promotedWatcher = watch(PROMOTED_LIST, () => {
+      try { promotedPatchFile() } catch { /* logged on write failure */ }
+    })
+  } catch { /* promotions are best effort */ }
 
   const children = new Map()       // sessionId -> Child
   const registry = new Map()       // sessionId -> { profile, cwd, dshHome, title? }
@@ -572,6 +631,7 @@ export function apply(ctx, config = {}) {
     for (const child of children.values()) child.stop()
     children.clear()
     if (pilot !== undefined) pilot.stop()
+    try { promotedWatcher?.close() } catch { /* already closed */ }
     if (sockServer !== undefined) {
       try { sockServer.close() } catch { /* already closed */ }
       try { rmSync(SOCK_PATH, { force: true }) } catch { /* gone */ }

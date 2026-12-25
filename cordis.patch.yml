@@ -6,14 +6,11 @@
 # user's home layer and are deliberately absent here. The root process is
 # mounted separately: `dsh acp --patch .dsh/root.patch.yml`.
 #
-# PROMOTION (project layer): install a plugin for all future sessions of this
-# project by running `pnpm add <name>@<version>` here (in .dsh/) and
-# APPENDING an insert row to the list below (never edit the rows above —
-# they are the preset, updated by git pull):
-#   - insert:
-#       - id: tool-<id>
-#         name: './node_modules/<name>/lib/index.js'
-# Relative `name` paths anchor beside this file (./plugins/..., ./node_modules/...).
+# PROMOTION (project layer): sessions install a plugin with
+# `pnpm add <name>@<version>` (run in .dsh/) and append its name to
+# `promoted.txt`; the router turns that list into patch rows itself — this
+# file is the preset and is never edited by sessions (git pull stays clean).
+# Relative `name` paths anchor beside this file (./plugins/...).
 
 # Live configuration reload: a plugin install applies to the running session
 # (the process hosts exactly one session).
@@ -113,19 +110,14 @@
           session's process); compact (condense your older context into a
           summary when you judge it too heavy — the decision is yours).
 
-          To keep an installed plugin for future sessions of this project,
-          promote it to the project layer: run `pnpm add <name>@<version>`
-          in `.dsh` (add `--registry <url>` from the market listing when the
-          plugin is not on the default registry), then append to
-          `.dsh/cordis.patch.yml`:
-
-          - insert:
-              - id: tool-<id>
-                name: './node_modules/<name>/lib/index.js'
-
-          The `name` must be that file-relative path. New sessions load it;
-          running ones pick the change up live. Keep credentials out of these
-          files — keys come from the environment.
+          To keep an installed plugin for future sessions of this project:
+          run `pnpm add <name>@<version>` in `.dsh` (add `--registry <url>`
+          from the market listing when the plugin is not on the default
+          registry), then append the plugin's package name to
+          `.dsh/promoted.txt` (one name per line). The router wires promoted
+          plugins into every session — new ones at boot, live ones via
+          reload. Keep credentials out of these files — keys come from the
+          environment.
 
           A [meter] line before each step reports the turn number, context
           size, session tokens, and elapsed time. It is information, not an
