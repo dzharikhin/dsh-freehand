@@ -80,11 +80,6 @@ socket (CLI path), and `--dump-config` probes (composition).
 - The preset rows in `cordis.patch.yml` are the toolkit's (updated by git
   pull) and are never edited by sessions; promotions live in `promoted.txt`
   and are compiled by the router.
-- `tui.patch.yml` expresses FreeHand as an AGENT PRESET for the optional
-  dsh-tui mode (the TUI bundle moves the agent plane behind presets and
-  disables the host rows) — a different mechanism from the child-chain
-  preset, kept deliberately separate. The TUI persona forks the router
-  persona only in the promotion paragraph.
 - Plugin versions on a market are immutable; local-market plugins must be
   dependency-free (project-layer plugins load from the clone's node_modules).
 - The persona text in `cordis.patch.yml` is the complete system prompt
