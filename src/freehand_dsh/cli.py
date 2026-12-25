@@ -124,7 +124,13 @@ def cmd_doctor(args) -> int:
         text = home.read_text()
         pnpm_ok = str(paths.pnpm_bin()) in text
         check("home config pnpmCommand", pnpm_ok, "re-render: freehand-dsh init --refresh")
-        for leftover in ("{{PNPM_BIN}}", "{{MARKET_INDEX_URL}}"):
+        for name in ("meter", "compact"):
+            plugin = paths.repo_root() / "plugins" / name / "index.js"
+            check(f"{name} plugin file", plugin.exists(), str(plugin))
+            check(f"{name} plugin referenced", str(plugin) in text,
+                  "re-render: freehand-dsh init --refresh")
+        for leftover in ("{{PNPM_BIN}}", "{{MARKET_INDEX_URL}}",
+                         "{{METER_PLUGIN}}", "{{COMPACT_PLUGIN}}"):
             if leftover in text:
                 check("home config placeholders", False, leftover)
                 break

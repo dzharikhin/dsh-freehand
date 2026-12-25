@@ -15,8 +15,6 @@
 import re
 import subprocess
 
-import pytest
-
 from conftest import MARKER, PROMPT_MARKER, new_session, session_store_text
 from freehand_dsh import paths
 
