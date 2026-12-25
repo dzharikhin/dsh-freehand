@@ -38,7 +38,12 @@ repo root): child `DSH_HOME=<repo>/state`, logs `state/logs/`, registry
 
 ## Repository layout (master = runtime only)
 
-- `cordis.patch.yml` — FreeHand preset + project layer (promotion appends).
+- `cordis.patch.yml` — FreeHand preset + project layer. Sessions never edit
+  it: promotions go through `promoted.txt`.
+- `promoted.txt` — the promotion list (one package name per line); the
+  router validates it against `.dsh/node_modules` and generates
+  `state/promoted.generated.patch.yml` (absolute file-URL rows, watched by
+  every child via HMR). Sessions append names only — no YAML from models.
 - `root.patch.yml` — mounts the router over the shipped `acp` profile.
 - `plugins/` — `acp-sandbox` (router), `meter` ([meter] line), `compact`
   (idle compaction on `compact` tool). All dependency-free (node: builtins
@@ -72,10 +77,11 @@ socket (CLI path), and `--dump-config` probes (composition).
 ## Conventions
 
 - Runtime files only on master; test machinery belongs to `dev`.
-- The preset rows at the top of `cordis.patch.yml` are the toolkit's (updated
-  by git pull); promotion rows go BELOW them, appended by sessions or users.
+- The preset rows in `cordis.patch.yml` are the toolkit's (updated by git
+  pull) and are never edited by sessions; promotions live in `promoted.txt`
+  and are compiled by the router.
 - Plugin versions on a market are immutable; local-market plugins must be
-  dependency-free (project-layer `name:` paths resolve from the clone only).
+  dependency-free (project-layer plugins load from the clone's node_modules).
 - The persona text in `cordis.patch.yml` is the complete system prompt
   (`complete: true`): FreeHand's own wording plus the tooling-extension
   contract, nothing else.

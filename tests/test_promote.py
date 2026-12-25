@@ -37,12 +37,20 @@ def test_live_promotion(root_client, workspace, market_setup):
     answer = root_client.session_texts(session_a)
     assert "PROMOTED" in answer, f"A did not promote: {answer[-800:]}"
 
-    project_patch = workspace / ".dsh" / "cordis.patch.yml"
+    # The model only appends a NAME to promoted.txt; the router compiles the
+    # patch rows (a model writing YAML here broke sessions once — that is
+    # why the contract routes through the list file).
+    promoted = workspace / ".dsh" / "promoted.txt"
+    assert "dsh-proto-dice" in promoted.read_text(), "name not appended to promoted.txt"
+    preset = workspace / ".dsh" / "cordis.patch.yml"
+    assert "dsh-proto-dice" not in preset.read_text(), "the session edited the preset"
+    generated = workspace / ".dsh" / "state" / "promoted.generated.patch.yml"
+    assert "node_modules/dsh-proto-dice/lib/index.js" in generated.read_text(), \
+        f"router did not compile the promotion: {generated.read_text()[-400:]}"
     package = workspace / ".dsh" / "package.json"
-    module = workspace / ".dsh" / "node_modules" / "dsh-proto-dice"
-    assert "dsh-proto-dice" in project_patch.read_text(), "no insert row in project patch"
     deps = json.loads(package.read_text())["dependencies"]
     assert "dsh-proto-dice" in deps, f"deps: {deps}"
+    module = workspace / ".dsh" / "node_modules" / "dsh-proto-dice"
     assert (module / "lib" / "index.js").exists(), "plugin code not installed"
 
     session_c = new_session(root_client, workspace)  # created after promotion
@@ -52,9 +60,9 @@ def test_live_promotion(root_client, workspace, market_setup):
         + root_client.session_texts(session_c)[-500:]
     )
 
-    # B was live when the project layer changed: dsh's live config reload
-    # (HMR) delivers project-layer promotions into running sessions too —
-    # the project layer is shared state. The isolation boundary is the
+    # B was live when the promotion landed: the router regenerates the
+    # promotions overlay (watched by every child), so dsh's HMR delivers it
+    # into running sessions too. The isolation boundary is the
     # session-scoped plugin_manager install (test_isolation).
     root_client.prompt(session_b, PROMPT_DICE, timeout=600)
     assert root_client.tool_called(session_b, "dice_roll"), (

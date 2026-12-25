@@ -47,8 +47,12 @@ def _composed_rows(workspace) -> dict:
     user_patch = HOME / ".dsh" / "cordis.patch.yml"
     project_patch = workspace / ".dsh" / "cordis.patch.yml"
     args = [str(vendor.DSH_BIN), "--profile", profile,
-            "--patch", str(user_patch), "--patch", str(project_patch),
-            "--dump-config"]
+            "--patch", str(user_patch), "--patch", str(project_patch)]
+    # The router always appends the generated promotions overlay.
+    generated = workspace / ".dsh" / "state" / "promoted.generated.patch.yml"
+    if generated.exists():
+        args += ["--patch", str(generated)]
+    args += ["--dump-config"]
     result = subprocess.run(
         args, env=env, capture_output=True, text=True, timeout=300,
     )
