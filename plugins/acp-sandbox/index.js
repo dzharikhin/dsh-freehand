@@ -38,7 +38,7 @@ import { fileURLToPath } from 'node:url'
 export const name = 'acp-sandbox'
 
 /** The clone this plugin was loaded from (<project>/.dsh): plugins/x → repo root. */
-const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
+const REPO_ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
 /** The project the clone lives in — the default cwd for new sessions. */
 const PROJECT_ROOT = dirname(REPO_ROOT)
 const STATE_DIR = join(REPO_ROOT, 'state')
