@@ -1,9 +1,5 @@
-.venv/
-__pycache__/
-*.pyc
-*.egg-info/
-dist/
-build/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
+# dsh-freehand runtime state (child DSH_HOME, session store, logs, registry)
+state/
+# promoted plugin dependencies
+node_modules/
+pnpm-lock.yaml

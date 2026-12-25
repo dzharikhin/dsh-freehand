@@ -1,28 +1,19 @@
-# dsh-freehand SEED profile patch — the global default every session child
-# receives as its first --patch overlay (the router passes this file).
-# Lives at ~/.dsh/profiles/dsh-freehand/cordis.patch.yml (written by
-# scripts/setup.sh); `plugins` beside it is a symlink into the repository.
-# Sessions may edit this file with bash: changes apply to all NEW sessions.
+# dsh-freehand — the FreeHand preset + project layer (this file IS the clone root).
 #
-# Providers and the default model are NOT configured here — they live in
-# YOUR ~/.dsh/cordis.patch.yml (the dsh home layer), which the router passes
-# to every session right after this patch, so your configuration wins.
-# If ~/.dsh/cordis.patch.yml does not exist yet, create it; minimal example:
+# The session router passes this file to every child session as its LAST
+# --patch overlay (after the user's own ~/.dsh/cordis.patch.yml), so these
+# rows win over machine-wide preferences. Provider/model rows belong to the
+# user's home layer and are deliberately absent here. The root process is
+# mounted separately: `dsh acp --patch .dsh/root.patch.yml`.
 #
-# - insert:
-#     - id: llm-pi-ai-zai
-#       name: '@deepseek-ai/dsh-llm-pi-ai/provider'
-#       config:
-#         provider: zai
-#         apiKeyEnv: ZAI_TOKEN
-# - id: acp
-#   config:
-#     provider: zai
-#     model: glm-5.3
-# - id: agent-default-model
-#   config:
-#     provider: zai
-#     model: glm-5.3
+# PROMOTION (project layer): install a plugin for all future sessions of this
+# project by running `pnpm add <name>@<version>` here (in .dsh/) and
+# APPENDING an insert row to the list below (never edit the rows above —
+# they are the preset, updated by git pull):
+#   - insert:
+#       - id: tool-<id>
+#         name: './node_modules/<name>/lib/index.js'
+# Relative `name` paths anchor beside this file (./plugins/..., ./node_modules/...).
 
 # Live configuration reload: a plugin install applies to the running session
 # (the process hosts exactly one session).
@@ -34,8 +25,7 @@
   disabled: false
 
 # Plugin market: the public community index (regenerated daily from the
-# awesome-dsh-plugin catalog; installs resolve through npmmirror). Add your
-# own sources (e.g. a local market URL) to this list.
+# awesome-dsh-plugin catalog; installs resolve through npmmirror).
 - insert:
     - id: plugin-market
       name: '@deepseek-ai/dsh-plugin-market'
@@ -46,9 +36,7 @@
       name: '@deepseek-ai/dsh-plugin-market/tools'
 
 # Workspace instructions ride dsh's standard chain (AGENTS.md/CLAUDE.md from
-# the project root down to the working directory); dsh-freehand injects its
-# layer contract as a managed block in the project's AGENTS.md at project
-# init.
+# the project root down to the working directory).
 - id: agent-instructions
   config:
     maxBytes: 65536
@@ -104,7 +92,8 @@
 - id: tool-workflow
   disabled: true
 
-# The FreeHand persona: this prefix IS the complete system prompt.
+# The FreeHand persona: this prefix IS the complete system prompt (FreeHand's
+# own text, plus the tooling-extension contract — nothing else).
 - insert:
     - id: dsh-freehand-persona
       name: '@deepseek-ai/dsh-persona'
@@ -120,10 +109,23 @@
 
           Tools: bash (files, search, git, network — everything, including
           background jobs); plugin_market and plugin_manager (browse the
-          plugin market, install plugins — they live only in this session's
-          process; promote them into the project or HOME layer to keep them
-          for future sessions); compact (condense your older context into a
+          plugin market, install plugins — an install lives only in this
+          session's process); compact (condense your older context into a
           summary when you judge it too heavy — the decision is yours).
+
+          To keep an installed plugin for future sessions of this project,
+          promote it to the project layer: run `pnpm add <name>@<version>`
+          in `.dsh` (add `--registry <url>` from the market listing when the
+          plugin is not on the default registry), then append to
+          `.dsh/cordis.patch.yml`:
+
+          - insert:
+              - id: tool-<id>
+                name: './node_modules/<name>/lib/index.js'
+
+          The `name` must be that file-relative path. New sessions load it;
+          running ones pick the change up live. Keep credentials out of these
+          files — keys come from the environment.
 
           A [meter] line before each step reports the turn number, context
           size, session tokens, and elapsed time. It is information, not an

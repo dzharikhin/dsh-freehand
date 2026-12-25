@@ -1,15 +1,17 @@
 /**
- * acp-sandbox: the freehand-dsh ACP session router + control socket.
+ * acp-sandbox: the dsh-freehand session router + control socket.
  *
- * This plugin replaces the stock ACP bridge row (`acp`). Every session/new
- * spawns a dedicated child dsh process:
- *   - its own profile (sess-XXXXXXXX), seeded from the shipped `acp` profile,
- *     under DSH_HOME = <cwd>/.dsh/state — project-local runtime state, so a
+ * Mounted by the project's root patch (launch: `dsh acp --patch .dsh/root.patch.yml`
+ * from the project root), this plugin replaces the stock ACP bridge row (`acp`).
+ * Every session/new spawns a dedicated child dsh process:
+ *   - its own profile (sess-XXXXXXXX), seeded from the shipped `acp` template,
+ *     under DSH_HOME = <clone>/state — the clone's gitignored state dir, so a
  *     plugin installed inside one session is invisible to every other session
- *     (isolation by process boundary) and the user's own ~/.dsh is untouched;
- *   - `--patch <HOME config>` then `--patch <cwd>/.dsh/cordis.patch.yml`
- *     (later wins: project overrides the global default), each only when the
- *     file exists — the HOME config is read-only-friendly.
+ *     (isolation by process boundary) and nothing outside the clone is written;
+ *   - `--patch <user home patch>` then `--patch <clone>/cordis.patch.yml`
+ *     (later wins: the FreeHand preset + project rows override the user's
+ *     machine-wide rows), each only when the file exists — the user's home
+ *     patch is read-only.
  *
  * Two front-ends drive the same router:
  *   - ACP v1 on stdio (AgentDock, test drivers): `initialize` is relayed from
@@ -17,37 +19,43 @@
  *     child; `session/load` (rejected by dsh) is translated into spawning a
  *     child and issuing `session/resume`; permission requests are re-issued
  *     upstream with a distinct id.
- *   - an HTTP JSON API on a unix socket (`FREEHAND_DSH_SOCK`, set by the
- *     `freehand-dsh root` launcher) for the `freehand-dsh` CLI: status,
- *     sessions list/new/resume/send/close, child log tails. `send` returns
- *     the turn's reply and tool calls.
+ *   - an HTTP JSON API on a per-project unix socket for CLI automation
+ *     (curl --unix-socket …): status, sessions list/new/resume/send/close,
+ *     child log tails. The socket path is written to <clone>/state/root.sock.
  *
- * session/list is served from this process's persisted registry (each project
- * keeps its own session store under .dsh/state, so no single child can list
- * them all).
+ * All repo paths resolve from this file's own location (import.meta.url):
+ * the router always serves the clone it was loaded from.
  */
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
 import { createInterface } from 'node:readline'
-import { randomUUID } from 'node:crypto'
-import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 export const name = 'acp-sandbox'
 
-const ROOT_DSH_HOME = process.env.DSH_HOME ?? join(homedir(), '.dsh')
-// The seed profile carries the FreeHand preset; the router passes its patch
-// to every child as the first overlay. The root process's own home layer
-// (~/.dsh/cordis.patch.yml — providers, default model, the user's machine
-// preferences) is passed right after it, so user configuration wins over
-// the preset. The project patch, when present, is last and wins over both.
-const SEED_PROFILE = process.env.FREEHAND_DSH_SEED_PROFILE ?? 'dsh-freehand'
-const SEED_PATCH = join(ROOT_DSH_HOME, 'profiles', SEED_PROFILE, 'cordis.patch.yml')
-const USER_HOME_PATCH = join(ROOT_DSH_HOME, 'cordis.patch.yml')
-const SOCK_PATH = process.env.FREEHAND_DSH_SOCK ?? ''
-const REGISTRY_PATH = join(ROOT_DSH_HOME, 'sandbox-registry.json')
-const LOG_DIR = join(ROOT_DSH_HOME, 'logs', 'sandbox-children')
+/** The clone this plugin was loaded from (<project>/.dsh): plugins/x → repo root. */
+const REPO_ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
+/** The project the clone lives in — the default cwd for new sessions. */
+const PROJECT_ROOT = dirname(REPO_ROOT)
+const STATE_DIR = join(REPO_ROOT, 'state')
+const LOG_DIR = join(STATE_DIR, 'logs', 'sandbox-children')
+const REGISTRY_PATH = join(STATE_DIR, 'sandbox-registry.json')
+/** The clone's own patch: the FreeHand preset + the project layer rows. */
+const PROJECT_PATCH = join(REPO_ROOT, 'cordis.patch.yml')
+// The root process boots with the user's native dsh home; its home layer
+// (providers, default model — the user's machine-wide rows) is passed to
+// every child BEFORE the project patch, so preset/project rows win.
+const USER_HOME_PATCH = join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'cordis.patch.yml')
+// Per-project control socket, so several projects can run roots at once;
+// FREEHAND_DSH_SOCK overrides (tests, exotic setups).
+const SOCK_PATH = process.env.FREEHAND_DSH_SOCK
+  ?? join(process.env.XDG_RUNTIME_DIR ?? '/tmp',
+    `dsh-freehand-${createHash('sha1').update(realpathSync(REPO_ROOT)).digest('hex').slice(0, 8)}.sock`)
+const SOCK_POINTER = join(STATE_DIR, 'root.sock')
 
 const BOOT_TIMEOUT = 240_000
 const CALL_TIMEOUT = 120_000
@@ -55,22 +63,22 @@ const PROMPT_TIMEOUT = 900_000
 
 const logLine = (kind, data) => {
   try {
-    appendFileSync(join(ROOT_DSH_HOME, 'logs', 'sandbox-root.log'),
+    appendFileSync(join(STATE_DIR, 'logs', 'sandbox-root.log'),
       JSON.stringify({ time: Date.now(), kind, data }) + '\n')
   } catch { /* logging must never break serving */ }
 }
 
 const dshEntry = () => process.argv[1]
 
-/** Child launch layout for one project directory. */
-const projectLayout = (cwd) => {
-  const state = join(cwd, '.dsh', 'state')
+/**
+ * Child launch layout: the user's home patch first, the clone's own patch
+ * (FreeHand preset + project rows) last — later overlays win.
+ */
+const layout = () => {
   const patches = []
-  if (existsSync(SEED_PATCH)) patches.push(SEED_PATCH)
   if (existsSync(USER_HOME_PATCH)) patches.push(USER_HOME_PATCH)
-  const project = join(cwd, '.dsh', 'cordis.patch.yml')
-  if (existsSync(project)) patches.push(project)
-  return { state, patches }
+  if (existsSync(PROJECT_PATCH)) patches.push(PROJECT_PATCH)
+  return { state: STATE_DIR, patches }
 }
 
 class Child {
@@ -224,9 +232,8 @@ export function apply(ctx, config = {}) {
   const ensurePilot = async () => {
     if (pilot !== undefined) return pilot
     const profile = 'fh-pilot'
-    const patches = existsSync(SEED_PATCH) ? [SEED_PATCH] : []
-    if (!existsSync(join(ROOT_DSH_HOME, 'profiles', profile))) await createProfile(profile, ROOT_DSH_HOME)
-    pilot = wire(new Child(profile, ROOT_DSH_HOME, patches))
+    if (!existsSync(join(STATE_DIR, 'profiles', profile))) await createProfile(profile, STATE_DIR)
+    pilot = wire(new Child(profile, STATE_DIR, layout().patches))
     pilotInitialize = await pilot.request('initialize', { protocolVersion: 1, clientCapabilities: {} }, BOOT_TIMEOUT)
     logLine('pilot-ready', { profile })
     return pilot
@@ -235,22 +242,22 @@ export function apply(ctx, config = {}) {
   // ----- core operations shared by both front-ends (throw on failure) -----
 
   const newSessionCore = async (params) => {
-    const cwd = params?.cwd
+    const cwd = params?.cwd || PROJECT_ROOT
     if (typeof cwd !== 'string' || cwd.length === 0) {
       throw new Error('session/new requires a cwd (the project root)')
     }
     const profile = 'sess-' + randomUUID().slice(0, 8)
-    const layout = projectLayout(cwd)
-    await createProfile(profile, layout.state)
-    const child = wire(new Child(profile, layout.state, layout.patches))
+    const { state, patches } = layout()
+    await createProfile(profile, state)
+    const child = wire(new Child(profile, state, patches))
     await child.request('initialize', { protocolVersion: 1, clientCapabilities: {} }, BOOT_TIMEOUT)
-    const result = await child.request('session/new', { mcpServers: [], ...params }, BOOT_TIMEOUT)
+    const result = await child.request('session/new', { mcpServers: [], cwd, ...params }, BOOT_TIMEOUT)
     const sessionId = result.sessionId
     child.sessionId = sessionId
     children.set(sessionId, child)
-    registry.set(sessionId, { profile, cwd, dshHome: layout.state })
+    registry.set(sessionId, { profile, cwd, dshHome: state })
     saveRegistry()
-    logLine('session-new', { session: sessionId, profile, dshHome: layout.state, patches: layout.patches })
+    logLine('session-new', { session: sessionId, profile, dshHome: state, patches })
     return result
   }
 
@@ -260,21 +267,21 @@ export function apply(ctx, config = {}) {
       throw new Error(`session is already active: ${sessionId}`)
     }
     const entry = registry.get(sessionId)
-    const cwd = entry !== undefined ? entry.cwd : params?.cwd
+    const cwd = entry !== undefined ? entry.cwd : (params?.cwd || PROJECT_ROOT)
     if (typeof cwd !== 'string' || cwd.length === 0) {
       throw new Error(`cannot resume ${sessionId}: no cwd known (registry miss)`)
     }
-    const layout = projectLayout(cwd)
+    const { state, patches } = layout()
     const profile = entry !== undefined ? entry.profile : 'sess-' + randomUUID().slice(0, 8)
-    if (!existsSync(join(layout.state, 'profiles', profile))) await createProfile(profile, layout.state)
-    const child = wire(new Child(profile, layout.state, layout.patches))
+    if (!existsSync(join(state, 'profiles', profile))) await createProfile(profile, state)
+    const child = wire(new Child(profile, state, patches))
     await child.request('initialize', { protocolVersion: 1, clientCapabilities: {} }, BOOT_TIMEOUT)
     // session/load is translated to a fresh child plus session/resume.
     const result = await child.request('session/resume', { mcpServers: [], ...params }, BOOT_TIMEOUT)
     child.sessionId = sessionId
     children.set(sessionId, child)
     if (entry === undefined) {
-      registry.set(sessionId, { profile, cwd, dshHome: layout.state })
+      registry.set(sessionId, { profile, cwd, dshHome: state })
       saveRegistry()
     }
     logLine('session-resume', { session: sessionId, profile })
@@ -295,11 +302,11 @@ export function apply(ctx, config = {}) {
 
   const statusCore = () => ({
     pid: process.pid,
-    dshHome: ROOT_DSH_HOME,
-    seedProfile: SEED_PROFILE,
-    seedPatch: SEED_PATCH,
+    repoRoot: REPO_ROOT,
+    projectRoot: PROJECT_ROOT,
+    projectPatch: PROJECT_PATCH,
     userHomePatch: USER_HOME_PATCH,
-    sock: SOCK_PATH || null,
+    sock: SOCK_PATH,
     liveSessions: children.size,
     knownSessions: registry.size,
   })
@@ -547,6 +554,10 @@ export function apply(ctx, config = {}) {
       try { unlinkSync(SOCK_PATH) } catch { /* nothing to remove */ }
       sockServer.listen(SOCK_PATH, () => {
         logLine('sock-listening', { sock: SOCK_PATH })
+        try {
+          mkdirSync(STATE_DIR, { recursive: true })
+          writeFileSync(SOCK_POINTER, SOCK_PATH + '\n')
+        } catch { /* pointer is best effort */ }
       })
       sockServer.on('error', (error) => {
         logLine('sock-error', { sock: SOCK_PATH, error: String(error) })
@@ -564,6 +575,7 @@ export function apply(ctx, config = {}) {
     if (sockServer !== undefined) {
       try { sockServer.close() } catch { /* already closed */ }
       try { rmSync(SOCK_PATH, { force: true }) } catch { /* gone */ }
+      try { rmSync(SOCK_POINTER, { force: true }) } catch { /* gone */ }
     }
     logLine('sandbox-exit', { children: children.size })
     return Promise.resolve()

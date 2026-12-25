@@ -2,80 +2,56 @@
 
 Настройка превращает обычный `dsh` в изолированные расширяемые сессии
 (FreeHand-окружение, маркетплейс плагинов, роутер сессий). После неё вы
-запускаете **сам dsh**, без обёрток.
+запускаете **сам dsh**, без обёрток, и ничего не пишете в `~/.dsh`.
 
 ## 0. Требования
 
-- [dsh](https://github.com/deepseek-ai/deepseek-harness) на PATH (`npm i -g @deepseek-ai/dsh`)
+- [dsh](https://github.com/deepseek-ai/deepseek-harness) на PATH
+  (`npm i -g @deepseek-ai/dsh`), 0.3.0-rc.4 или новее
 - pnpm на PATH (`npm i -g pnpm`) — нужен для установки плагинов
-- ключ провайдера в окружении, откуда вы запускаете dsh (например `ZAI_TOKEN`)
-- git (для клонирования репозитория)
 - настроенные провайдеры в `~/.dsh/cordis.patch.yml` — **как у вас уже
-  настроено** (см. шаг 3; тулкит не управляет списком провайдеров)
+  настроено** (шаг 3); тулкит не управляет списком провайдеров и не пишет в
+  `~/.dsh` вообще
+- git (для клонирования)
 
-## 1. Склонировать репозиторий
-
-```sh
-git clone git@github.com:dzharikhin/dsh-freehand.git ~/tools/dsh-freehand
-cd ~/tools/dsh-freehand
-```
-
-Путь репозитория должен быть постоянным: профили dsh ссылаются на его
-каталог `plugins/` через симлинк.
-
-## 2. Настроить dsh (один раз на машину)
-
-### Вариант А — скриптом
+## 1. Перейдите в корневую папку вашего проекта
 
 ```sh
-scripts/setup.sh
+cd /path/to/project
 ```
 
-Скрипт выполняет ровно шаги 2a–2c ниже. Переменные окружения: `DSH_HOME`
-(если у вас не `~/.dsh`), `FREEHAND_DSH_LOCAL_MARKET_INDEX` (добавить
-локальный маркет вторым индексом), `FREEHAND_DSH_KEEP_PATCH=1` (не
-перезаписывать вашу правку сеялки).
-
-### Вариант Б — вручную
-
-**2a. Создать два профиля** из shipped-шаблона `acp`:
+## 2. Склонируйте репозиторий dsh-freehand в папку `.dsh`
 
 ```sh
-dsh --profile dsh-freehand-root --from-default-profile acp --dump-config >/dev/null
-dsh --profile dsh-freehand      --from-default-profile acp --dump-config >/dev/null
+git clone git@github.com:dzharikhin/dsh-freehand.git .dsh
 ```
 
-- `dsh-freehand-root` — профиль-**роутер**: процесс, к которому подключается
-  редактор и который порождает сессии.
-- `dsh-freehand` — профиль-**сеялка**: его патч получает каждая новая сессия
-  (это «глобальный дефолт»).
+Клон = вся конфигурация проекта: пресет с контрактом (`cordis.patch.yml`),
+плагины (`plugins/`), skills (`skills/`), патч рута (`root.patch.yml`).
+Проектный `.gitignore` дополните строкой `.dsh/` — вложенный git-репозиторий
+не должен попадать в ваш репозиторий.
 
-**2b. Слинковать плагины** в оба профиля:
+## 3. Запустите
 
 ```sh
-ln -sfn ~/tools/dsh-freehand/plugins ~/.dsh/profiles/dsh-freehand-root/plugins
-ln -sfn ~/tools/dsh-freehand/plugins ~/.dsh/profiles/dsh-freehand/plugins
+dsh acp --patch .dsh/root.patch.yml
 ```
 
-**2c. Положить патчи профилей** (находясь в каталоге репозитория):
+Это команда для AgentDock (или любого ACP v1-клиента) в поле «агент», и та же
+команда работает из терминала: процесс становится роутером сессий. При первом
+запуске dsh сам создаст свой штатный профиль `acp` в `~/.dsh/profiles/` — это
+нативное поведение dsh, тулкит туда ничего не ставит.
 
-```sh
-cp presets/profiles/dsh-freehand-root.patch.yml ~/.dsh/profiles/dsh-freehand-root/cordis.patch.yml
-cp presets/profiles/dsh-freehand.patch.yml      ~/.dsh/profiles/dsh-freehand/cordis.patch.yml
-```
+Каждая сессия (в редакторе или через CLI, см. шаг 5) — отдельный дочерний
+процесс dsh со своим профилем и своим состоянием в `.dsh/state/`: плагин,
+установленный в одной сессии, невидим для остальных, а `~/.dsh` не получает
+ничего, кроме нативного рантайм-состояния самого dsh.
 
-Корневой патч выключает стоковый ACP-мост и включает плагин-роутер
-`acp-sandbox`; сеялка несёт FreeHand-пресет (один bash, персона, метр,
-compact, публичный маркетплейс, без plan-mode/напоминаний/авто-компакшена).
-Патч сеялки можно править руками — он применяется ко всем **новым** сессиям
-(при повторном запуске сетапа сохраните его: `FREEHAND_DSH_KEEP_PATCH=1`).
+## Провайдеры и модель — в вашем `~/.dsh`
 
-## 3. Провайдеры и модель — в вашем `~/.dsh`
-
-Тулкит не управляет списком провайдеров. Роутер передаёт каждой сессии ваш
-домашний слой `~/.dsh/cordis.patch.yml` **после** сеялки — то, что у вас
-настроено, побеждает пресет. Если файла нет — создайте; минимальный пример
-для zai (ключ `ZAI_TOKEN` берётся из окружения процесса dsh):
+Роутер передаёт каждой сессии ваш домашний слой `~/.dsh/cordis.patch.yml`
+**до** пресета клона, так что пресет не спорит с вашей конфигурацией. Минимальный
+пример для zai (ключ `ZAI_TOKEN` берётся из окружения процесса dsh):
 
 ```yaml
 - insert:
@@ -94,114 +70,17 @@ compact, публичный маркетплейс, без plan-mode/напом�
     model: glm-5.3
 ```
 
-## 4. Запустить
+## 4. Расширение тулинга
 
-```sh
-dsh --profile dsh-freehand-root
-```
+Каждая сессия получает контракт в системном промпте (персона из
+`.dsh/cordis.patch.yml`): сессия сама умеет ставить плагины и продвигать их.
 
-Это команда для AgentDock (или любого ACP v1-клиента) в поле «агент».
-Дополнительно роутер поднимает управляющий сокет
-`${XDG_RUNTIME_DIR:-/tmp}/dsh-freehand.sock` для CLI-команд (шаг 7).
-
-## 5. Настроить проект
-
-В корне каждого проекта, где нужны сессии:
-
-### Вариант А — скриптом
-
-```sh
-~/tools/dsh-freehand/scripts/project-init.sh /path/to/project
-```
-
-### Вариант Б — вручную
-
-```sh
-cd /path/to/project
-mkdir -p .dsh/skills
-cp ~/tools/dsh-freehand/presets/project.patch.yml   .dsh/cordis.patch.yml
-cp ~/tools/dsh-freehand/presets/project.package.json .dsh/package.json
-```
-
-Затем дописать в `AGENTS.md` проекта управляемый блок контракта — содержимое
-`presets/AGENTS.md`, обёрнутое маркерами:
-
-```
-<!-- dsh-freehand:begin (managed by dsh-freehand init; edit freely) -->
-...содержимое presets/AGENTS.md...
-<!-- dsh-freehand:end -->
-```
-
-(если `AGENTS.md` нет — создать с этим блоком; если есть и блока нет —
-дописать в конец). Наконец, в `.gitignore` проекта добавить `.dsh/state/` и
-`.dsh/node_modules/`.
-
-Что появляется в проекте:
-
-- `.dsh/cordis.patch.yml` — **проектный слой**: один YAML-список; `[]` —
-  плейсхолдер, при добавлении первой строки замените его (не дописывайте
-  после него). Действует на все сессии проекта; живые подхватывают правки
-  через HMR.
-- `.dsh/package.json` — сюда «продвигаются» плагины для всех будущих сессий
-  проекта (`cd .dsh && pnpm add <имя>@<версия>` + insert-строка в
-  `cordis.patch.yml` с файл-относительным путём
-  `./node_modules/<имя>/lib/index.js`).
-- `.dsh/state/` — рантайм-состояние сессий (профили, стор, логи);
-  в git не попадает.
-- `AGENTS.md`-блок — контракт, который видит каждая сессия: слои, как
-  расширять, как продвигать плагины.
-
-## 6. Проверить
-
-```sh
-cd ~/tools/dsh-freehand
-python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
-.venv/bin/dsh-freehand doctor
-```
-
-`doctor` проверяет: dsh и pnpm на PATH, оба профиля, симлинки plugins,
-патчи, публичный маркетплейс, ключ в окружении. Все строки должны быть
-`[OK ]` (`[warn]` — некритичны).
-
-Рабочая проверка: запустите `dsh --profile dsh-freehand-root`, подключитесь
-редактором и спросите сессию процитировать строку
-`MARKER: DSH-FREEHAND-MARKER` из инструкций — она должна прийти из
-`AGENTS.md`.
-
-## 7. Пользоваться
-
-- **Маркетплейс**: по умолчанию сеялка настроена на публичный индекс
-  сообщества (`awesome-dsh-plugin` → format-1, обновляется ежедневно) —
-  сессии ставят плагины через `plugin_market`/`plugin_manager` без всякого
-  сервера. Собственный локальный маркет (для своих плагинов):
-
-  ```sh
-  .venv/bin/dsh-freehand market serve                # index.json + npm-реестр
-  .venv/bin/dsh-freehand market publish examples/dsh-proto-dice
-  ```
-
-  и добавьте его URL вторым индексом в патч сеялки (или через
-  `FREEHAND_DSH_LOCAL_MARKET_INDEX` в `scripts/setup.sh`).
-
-- **CLI-управление** (через управляющий сокет работающего рута):
-
-  ```sh
-  .venv/bin/dsh-freehand status                      # жив ли рут, сколько сессий
-  .venv/bin/dsh-freehand new --cwd /path/to/project  # создать сессию, напечатает id
-  .venv/bin/dsh-freehand send <id> "задача"          # один ход: ответ + вызовы тулов
-  .venv/bin/dsh-freehand sessions                    # все сессии (живые и закрытые)
-  .venv/bin/dsh-freehand logs <id>                   # хвост лога сессии (там и [meter]-строки)
-  .venv/bin/dsh-freehand close <id>
-  ```
-
-- **Продвижение плагина** (делает сама сессия по контракту, либо вы руками):
-
-  ```sh
-  cd /path/to/project/.dsh && pnpm add <имя>@<версия>
-  ```
-
-  (для плагинов не с npmjs добавьте `--registry <URL из листинга>`) и в
-  `.dsh/cordis.patch.yml` вместо `[]`:
+- **Сессия** (только этот процесс): агент ставит плагин через
+  `plugin_manager` — больше нигде не видно.
+- **Проект** (все будущие сессии): «продвижение» — агент выполняет
+  `cd .dsh && pnpm add <имя>@<версия>` (для плагинов не с npmjs —
+  `--registry <URL из листинга>`), затем **дописывает** в конец
+  `.dsh/cordis.patch.yml`:
 
   ```yaml
   - insert:
@@ -209,16 +88,69 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
         name: './node_modules/<имя>/lib/index.js'
   ```
 
-  Путь обязан быть файл-относительным: голое имя модуля резолвится только из
-  сессионных профилей.
+  Путь обязан быть файл-относительным (якорится к самому файлу). Живые сессии
+  подхватывают правку через HMR, новые — при старте. Свои правки в клоне можно
+  закоммитить.
 
-## 8. Обновление тулкита
+- **Skills — файлы**: `.dsh/skills/<имя>/SKILL.md`; сессия сама их читает,
+  когда задача подходит.
+
+## 5. CLI-управление
+
+Роутер поднимает HTTP API на unix-сокете; путь записан в
+`.dsh/state/root.sock`. Управление из терминала — обычным curl:
 
 ```sh
-cd ~/tools/dsh-freehand && git pull
-scripts/setup.sh
+SOCK=$(cat .dsh/state/root.sock)
+
+curl --unix-socket "$SOCK" http://localhost/status                  # жив ли рут
+curl --unix-socket "$SOCK" -d '{}' http://localhost/sessions/new    # создать сессию
+curl --unix-socket "$SOCK" -d '{"sessionId":"…","text":"задача"}' \
+  --max-time 900 http://localhost/sessions/send                     # один ход: ответ + вызовы тулов
+curl --unix-socket "$SOCK" http://localhost/sessions                # все сессии
+curl --unix-socket "$SOCK" "http://localhost/sessions/logs?sessionId=…"  # хвост лога (там и [meter])
+curl --unix-socket "$SOCK" -d '{"sessionId":"…"}' http://localhost/sessions/close
 ```
 
-Симлинк `plugins` подхватывает новые версии плагинов автоматически; патчи
-профилей перезаписываются из пресетов (правки сеялки сохраните заранее или
-используйте `FREEHAND_DSH_KEEP_PATCH=1`).
+Логи сессий лежат в `.dsh/state/logs/`; durable-стор — `.dsh/state/sessions/`.
+
+## 6. Обновление тулкита
+
+```sh
+cd <project>/.dsh && git pull
+```
+
+Свои правки (промоушены в `cordis.patch.yml`, `package.json`) при конфликтах
+приоритетны — разрешите merge руками. Роутер перезапустите: плагины подхватятся
+новые.
+
+## 7. Миграция со старой схемы (до v2)
+
+Старая схема писала профили и симлинки в `~/.dsh`. Удалите её артефакты:
+
+```sh
+rm -rf ~/.dsh/profiles/dsh-freehand ~/.dsh/profiles/dsh-freehand-root
+```
+
+Старые проекты: перенесите состояние и пересоздайте клон:
+
+```sh
+cd /path/to/project && mv .dsh /tmp/old-dsh
+git clone git@github.com:dzharikhin/dsh-freehand.git .dsh
+mv /tmp/old-dsh/state .dsh/state
+```
+
+(контракт теперь в персоне сессии, а не в `AGENTS.md` — управляемый блок из
+проектного `AGENTS.md` можно удалить руками).
+
+## 8. Если что-то не так
+
+- `profile "acp" does not exist` не должно появляться: shipped-профиль
+  создаётся сам. Если файловая система помешала — `rm -rf ~/.dsh/profiles/acp`
+  и перезапуск.
+- Рут не поднялся: смотрите stderr процесса (он же лог рута).
+- Сессия упала в старте: смотрите `.dsh/state/logs/sess-*.log` — там же
+  `[meter]`-строки и логи компакшена.
+- Сокет занят другим рутом: у каждого проекта свой путь
+  (`dsh-freehand-<hash>.sock`); столкновение возможно только для двух рутов
+  одного и того же клона — это и есть защита от дублей.

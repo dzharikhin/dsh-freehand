@@ -1,0 +1,7 @@
+{
+  "name": "dsh-freehand-project",
+  "private": true,
+  "type": "module",
+  "description": "Project layer of dsh-freehand: promoted plugins install here (pnpm add) and are wired in cordis.patch.yml.",
+  "dependencies": {}
+}

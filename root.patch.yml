@@ -1,0 +1,18 @@
+# dsh-freehand root patch — mounts the session router over the shipped acp
+# profile. Launch from the project root:
+#
+#   dsh acp --patch .dsh/root.patch.yml
+#
+# (AgentDock and every ACP client: the same command as the agent entrypoint.)
+#
+# The stock ACP bridge row (`acp`) is disabled; acp-sandbox replaces it and
+# serves both front-ends: ACP v1 on stdio and an HTTP JSON control socket
+# (path in .dsh/state/root.sock). The user's home layer
+# (~/.dsh/cordis.patch.yml) still applies to this root natively.
+- id: acp
+  disabled: true
+
+- insert:
+    - id: acp-sandbox
+      name: './plugins/acp-sandbox/index.js'
+      inject: [acpAppStartup]
