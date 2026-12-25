@@ -1,0 +1,110 @@
+# dsh-freehand TUI mode — FreeHand as an agent preset for tomowang/dsh-tui.
+#
+# One-time machine setup (a native dsh command; creates the profile in
+# ~/.dsh and installs the bundle into it — the only ~/.dsh footprint, and
+# only for this optional mode):
+#
+#   dsh plugin --profile dsh-freehand-tui add @tomowang/dsh-tui
+#
+# Launch from the project root (stdin AND stdout must be a real terminal):
+#
+#   dsh --profile dsh-freehand-tui --patch .dsh/tui.patch.yml
+#
+# dsh-tui stacks on dsh-base like the shipped web/headless bundles, but it
+# moves the agent plane behind agent presets and disables the host rows our
+# child-chain preset patches (tool-fs, plan-mode, compaction-basic, ...).
+# FreeHand is therefore expressed here AS a preset: the same persona, the
+# same tool surface, compaction manual — plus a project-local session store,
+# so terminal sessions live beside the router's sessions in .dsh/state.
+# Sessions never edit this file; promotions are out of scope for TUI mode
+# (the router compiles promoted.txt only for router sessions; a TUI-side
+# plugin_manager install lives in the TUI profile and is shared by the
+# terminal sessions of every project that uses this mode).
+
+# Terminal sessions store where the router's children store theirs: the
+# clone's state dir. Children reach the same path through
+# DSH_HOME=<clone>/state; the TUI root reaches it through this row (its
+# native home is the user's ~/.dsh).
+- id: session-persistence-jsonl
+  config:
+    root: !!js "ctx.get('profileContext').cwd + '/.dsh/state/sessions'"
+
+- insert:
+    - id: preset-freehand
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: freehand
+        order: 0
+        plugins:
+          # The FreeHand persona: the complete system prompt. The promotion
+          # paragraph of the router persona is replaced by the TUI-scoped
+          # install note (see the header).
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                You are a coding agent. You run inside a minimal framework: one loop
+                that sends this conversation to you, executes the tools you call,
+                and appends their results. Nothing else is decided for you — how
+                you approach the task and how you manage your context are yours.
+                Your goal is to complete the task as efficiently and accurately as
+                possible.
+
+                Tools: bash (files, search, git, network — everything, including
+                background jobs); plugin_market and plugin_manager (browse the
+                plugin market, install plugins — an install lives in this TUI
+                profile and is shared by the terminal sessions of every project
+                on this machine); compact (condense your older context into a
+                summary when you judge it too heavy — the decision is yours).
+
+                A [meter] line before each step reports the turn number, context
+                size, session tokens, and elapsed time. It is information, not an
+                instruction.
+
+                Workspace instructions arrive from AGENTS.md files. Skills are
+                files in .dsh/skills: list and read them yourself when a task
+                matches.
+
+                When the task is done, reply without calling a tool.
+              complete: true
+              includeRuntimeContext: false
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: plugin-manager
+            name: '@deepseek-ai/dsh-plugin-manager/tools'
+          - id: plugin-market
+            name: '@deepseek-ai/dsh-plugin-market'
+            config:
+              indexes:
+                - https://raw.githubusercontent.com/wangyutansheng/dsh-market-index/main/index.json
+          - id: plugin-market-tools
+            name: '@deepseek-ai/dsh-plugin-market/tools'
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              # Compaction is the model's decision (FreeHand): automatic
+              # condensation off, /compact and the compact tool stay. The
+              # freehand-compact tool lives INSIDE the group so it resolves
+              # the group's isolated compaction service.
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+                config:
+                  auto: false
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: freehand-compact
+                name: !!js "process.getBuiltinModule('node:url').pathToFileURL(ctx.get('profileContext').cwd + '/.dsh/plugins/compact/index.js').href"
+
+# The freehand preset is the default for this profile's sessions.
+- id: agent-preset-registry
+  config:
+    default: freehand
