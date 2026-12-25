@@ -1,0 +1,6 @@
+{
+  "name": "dsh-project-deps",
+  "private": true,
+  "description": "Promoted dsh plugins for this project: code availability for future sessions.",
+  "dependencies": {}
+}

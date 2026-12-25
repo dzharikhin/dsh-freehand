@@ -1,0 +1,54 @@
+# freehand-dsh HOME layer — the global default every session child receives.
+# Rendered by `freehand-dsh init` from presets/home.patch.yml.
+# Sessions may edit this file with bash: changes apply to all NEW sessions.
+# Keep the provider row intact: credentials resolve from the environment.
+
+- insert:
+    - id: llm-pi-ai-zai
+      name: '@deepseek-ai/dsh-llm-pi-ai/provider'
+      config:
+        provider: zai
+        apiKeyEnv: ZAI_TOKEN
+
+# Live configuration reload: a plugin install applies to the running session
+# (the process hosts exactly one session).
+- id: hmr
+  disabled: false
+
+# The agent-facing plugin_manager tool (disabled in dsh-base).
+- id: tool-plugin-manager
+  disabled: false
+
+# Local marketplace: the plugin-market service plus its read-only tool.
+- insert:
+    - id: plugin-market
+      name: '@deepseek-ai/dsh-plugin-market'
+      config:
+        indexes:
+          - {{MARKET_INDEX_URL}}
+    - id: tool-plugin-market
+      name: '@deepseek-ai/dsh-plugin-market/tools'
+
+# pnpm for package operations lives in the freehand-dsh vendor install.
+- id: plugin-manager
+  config:
+    pnpmCommand: {{PNPM_BIN}}
+
+# ACP sessions start on the zai route.
+- id: acp
+  config:
+    provider: zai
+    model: glm-5.3
+
+- id: agent-default-model
+  config:
+    provider: zai
+    model: glm-5.3
+
+# The project-layer contract file, nominated as an instruction candidate so
+# every session loads it through the standard workspace-instruction chain.
+- id: agent-instructions
+  config:
+    maxBytes: 65536
+    instructionFileCandidates: [AGENTS.md, CLAUDE.md, .dsh/AGENTS.md]
+    localInstructionFileCandidates: [AGENTS.local.md, CLAUDE.local.md, .dsh/AGENTS.local.md]

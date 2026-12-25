@@ -1,0 +1,12 @@
+# freehand-dsh project layer — the default for every NEW session of this
+# project. Edit freely with bash: live sessions are untouched, new sessions
+# read this file at spawn (layer order: HOME patch, then this one — later
+# wins).
+#
+# Promote a plugin for this project:
+#   1. cd .dsh && pnpm add <name>@<version>
+#   2. add an insert row naming the installed module, e.g.
+#      - insert:
+#          - id: tool-<id>
+#            name: './node_modules/<name>/lib/index.js'
+[]

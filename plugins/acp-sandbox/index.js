@@ -1,0 +1,360 @@
+/**
+ * acp-sandbox: the freehand-dsh ACP session router.
+ *
+ * This plugin replaces the stock ACP bridge row (`acp`). Every session/new
+ * spawns a dedicated child dsh process:
+ *   - its own profile (sess-XXXXXXXX), seeded from the shipped `acp` profile,
+ *     under DSH_HOME = <cwd>/.dsh/state — project-local runtime state, so a
+ *     plugin installed inside one session is invisible to every other session
+ *     (isolation by process boundary) and the user's own ~/.dsh is untouched;
+ *   - `--patch <HOME config>` then `--patch <cwd>/.dsh/cordis.patch.yml`
+ *     (later wins: project overrides the global default), each only when the
+ *     file exists — the HOME config is read-only-friendly.
+ *
+ * session/list is served from this process's persisted registry (each project
+ * keeps its own session store under .dsh/state, so no single child can list
+ * them). `session/load` (rejected by dsh) is translated into spawning a child
+ * and issuing `session/resume` on it. Permission requests are re-issued
+ * upstream with a distinct id.
+ *
+ * The wire API is dsh's by construction: `initialize` is relayed from a real
+ * dsh child (the pilot), and every session response, update and permission
+ * request is produced by a real dsh child running the stock bridge.
+ */
+import { spawn } from 'node:child_process'
+import { createInterface } from 'node:readline'
+import { randomUUID } from 'node:crypto'
+import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+export const name = 'acp-sandbox'
+
+const ROOT_DSH_HOME = process.env.DSH_HOME ?? join(homedir(), '.dsh')
+const HOME_CONFIG = process.env.FREEHAND_DSH_HOME_CONFIG
+  ?? join(homedir(), '.dsh', 'freehand-dsh', 'patch.yml')
+const REGISTRY_PATH = join(ROOT_DSH_HOME, 'sandbox-registry.json')
+const LOG_DIR = join(ROOT_DSH_HOME, 'logs', 'sandbox-children')
+
+const BOOT_TIMEOUT = 240_000
+const CALL_TIMEOUT = 120_000
+const PROMPT_TIMEOUT = 900_000
+
+const logLine = (kind, data) => {
+  try {
+    appendFileSync(join(ROOT_DSH_HOME, 'logs', 'sandbox-root.log'),
+      JSON.stringify({ time: Date.now(), kind, data }) + '\n')
+  } catch { /* logging must never break serving */ }
+}
+
+const dshEntry = () => process.argv[1]
+
+/** Child launch layout for one project directory. */
+const projectLayout = (cwd) => {
+  const state = join(cwd, '.dsh', 'state')
+  const patches = []
+  if (existsSync(HOME_CONFIG)) patches.push(HOME_CONFIG)
+  const project = join(cwd, '.dsh', 'cordis.patch.yml')
+  if (existsSync(project)) patches.push(project)
+  return { state, patches }
+}
+
+class Child {
+  /** One dsh ACP child process owning exactly one session. */
+  constructor(profile, dshHome, patches) {
+    this.profile = profile
+    this.dshHome = dshHome
+    this.patches = patches
+    this.stderr = createWriteStream(join(LOG_DIR, `${profile}.log`), { flags: 'a' })
+    const args = ['--profile', profile]
+    for (const patch of patches) args.push('--patch', patch)
+    this.proc = spawn(dshEntry(), args, {
+      env: { ...process.env, DSH_HOME: dshHome },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    this.proc.stderr.pipe(this.stderr)
+    this.nextId = 1
+    this.pending = new Map()
+    this.sessionId = undefined
+    this.onNotification = () => {}
+    this.onRequest = () => {}
+    this.dead = false
+    this.proc.on('exit', () => {
+      this.dead = true
+      for (const waiter of this.pending.values()) {
+        clearTimeout(waiter.timer)
+        waiter.reject(new Error(`acp-sandbox: child ${profile} exited`))
+      }
+      this.pending.clear()
+      logLine('child-exit', { profile })
+    })
+    const rl = createInterface({ input: this.proc.stdout })
+    rl.on('line', (line) => this.handleLine(line))
+  }
+
+  handleLine(line) {
+    line = line.trim()
+    if (!line) return
+    let msg
+    try { msg = JSON.parse(line) } catch { return }
+    if ('id' in msg && ('result' in msg || 'error' in msg)) {
+      const waiter = this.pending.get(msg.id)
+      if (waiter !== undefined) {
+        this.pending.delete(msg.id)
+        clearTimeout(waiter.timer)
+        if ('error' in msg) waiter.reject(new Error(String(msg.error?.message ?? msg.error)))
+        else waiter.resolve(msg.result)
+      }
+      return
+    }
+    if ('id' in msg && 'method' in msg) {
+      this.onRequest(this, msg)
+      return
+    }
+    this.onNotification(this, msg)
+  }
+
+  send(obj) {
+    if (!this.dead) this.proc.stdin.write(JSON.stringify(obj) + '\n')
+  }
+
+  request(method, params, timeout = CALL_TIMEOUT) {
+    return new Promise((resolve, reject) => {
+      if (this.dead) {
+        reject(new Error(`acp-sandbox: child ${this.profile} is gone`))
+        return
+      }
+      const id = this.nextId++
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        reject(new Error(`acp-sandbox: child ${this.profile}: ${method} timed out`))
+      }, timeout)
+      this.pending.set(id, { resolve, timer, reject })
+      this.send({ jsonrpc: '2.0', id, method, params: params ?? {} })
+    })
+  }
+
+  respond(id, result) {
+    this.send({ jsonrpc: '2.0', id, result })
+  }
+
+  stop() {
+    try { this.proc.stdin.end() } catch { /* already closed */ }
+    const proc = this.proc
+    const killTimer = setTimeout(() => { try { proc.kill('SIGKILL') } catch { /* gone */ } }, 8_000)
+    proc.once('exit', () => clearTimeout(killTimer))
+  }
+}
+
+export function apply(ctx, config = {}) {
+  mkdirSync(LOG_DIR, { recursive: true })
+
+  const children = new Map()       // sessionId -> Child
+  const registry = new Map()       // sessionId -> { profile, cwd, dshHome, title? }
+  const upstreamPending = new Map() // our request id -> { child, childId }
+  let upstreamId = 1_000_000
+  let pilot = undefined
+  let pilotInitialize = undefined
+
+  const loadRegistry = () => {
+    try {
+      for (const [sid, entry] of Object.entries(JSON.parse(readFileSync(REGISTRY_PATH, 'utf8')))) {
+        registry.set(sid, entry)
+      }
+    } catch { /* absent or unreadable state starts empty */ }
+  }
+  const saveRegistry = () => {
+    try { writeFileSync(REGISTRY_PATH, JSON.stringify(Object.fromEntries(registry), null, 1)) } catch { /* best effort */ }
+  }
+  loadRegistry()
+
+  const writeUpstream = (obj) => { process.stdout.write(JSON.stringify(obj) + '\n') }
+  const respond = (id, result) => writeUpstream({ jsonrpc: '2.0', id, result })
+  const respondError = (id, message) =>
+    writeUpstream({ jsonrpc: '2.0', id, error: { code: -32603, message } })
+
+  const createProfile = (profile, dshHome) => new Promise((resolve, reject) => {
+    mkdirSync(dshHome, { recursive: true })
+    const proc = spawn(dshEntry(), ['--profile', profile, '--from-default-profile', 'acp', '--dump-config'], {
+      env: { ...process.env, DSH_HOME: dshHome },
+      stdio: ['ignore', 'ignore', 'pipe'],
+    })
+    let err = ''
+    proc.stderr.on('data', (chunk) => { err += String(chunk) })
+    proc.on('exit', (code) => {
+      if (code === 0) resolve()
+      else reject(new Error(`acp-sandbox: profile creation failed: ${err.slice(0, 300)}`))
+    })
+  })
+
+  const wire = (child) => {
+    child.onNotification = (_child, msg) => writeUpstream(msg)
+    child.onRequest = (owner, msg) => {
+      upstreamId += 1
+      const id = upstreamId
+      upstreamPending.set(id, { child: owner, childId: msg.id })
+      logLine('forward-request', { profile: owner.profile, method: msg.method })
+      writeUpstream({ ...msg, id })
+    }
+    return child
+  }
+
+  const ensurePilot = async () => {
+    if (pilot !== undefined) return pilot
+    const profile = 'fh-pilot'
+    const patches = existsSync(HOME_CONFIG) ? [HOME_CONFIG] : []
+    if (!existsSync(join(ROOT_DSH_HOME, 'profiles', profile))) await createProfile(profile, ROOT_DSH_HOME)
+    pilot = wire(new Child(profile, ROOT_DSH_HOME, patches))
+    pilotInitialize = await pilot.request('initialize', { protocolVersion: 1, clientCapabilities: {} }, BOOT_TIMEOUT)
+    logLine('pilot-ready', { profile })
+    return pilot
+  }
+
+  const run = (handler, msg) => {
+    handler(msg).catch((error) => {
+      respondError(msg.id, `sandbox: ${String(error?.message ?? error)}`)
+    })
+  }
+
+  const handleInitialize = async (msg) => {
+    await ensurePilot()
+    respond(msg.id, pilotInitialize)
+  }
+
+  const handleSessionNew = async (msg) => {
+    const params = msg.params ?? {}
+    const cwd = params.cwd
+    if (typeof cwd !== 'string' || cwd.length === 0) {
+      respondError(msg.id, 'sandbox: session/new requires a cwd (the project root)')
+      return
+    }
+    const profile = 'sess-' + randomUUID().slice(0, 8)
+    const layout = projectLayout(cwd)
+    await createProfile(profile, layout.state)
+    const child = wire(new Child(profile, layout.state, layout.patches))
+    await child.request('initialize', { protocolVersion: 1, clientCapabilities: {} }, BOOT_TIMEOUT)
+    const result = await child.request('session/new', params, BOOT_TIMEOUT)
+    const sessionId = result.sessionId
+    child.sessionId = sessionId
+    children.set(sessionId, child)
+    registry.set(sessionId, { profile, cwd, dshHome: layout.state })
+    saveRegistry()
+    logLine('session-new', { session: sessionId, profile, dshHome: layout.state, patches: layout.patches })
+    respond(msg.id, result)
+  }
+
+  const handleSessionResume = async (msg) => {
+    const params = msg.params ?? {}
+    const sessionId = params.sessionId
+    if (children.has(sessionId)) {
+      respondError(msg.id, `sandbox: session is already active: ${sessionId}`)
+      return
+    }
+    const entry = registry.get(sessionId)
+    const cwd = entry !== undefined ? entry.cwd : params.cwd
+    if (typeof cwd !== 'string' || cwd.length === 0) {
+      respondError(msg.id, `sandbox: cannot resume ${sessionId}: no cwd known (registry miss)`)
+      return
+    }
+    const layout = projectLayout(cwd)
+    const profile = entry !== undefined ? entry.profile : 'sess-' + randomUUID().slice(0, 8)
+    if (!existsSync(join(layout.state, 'profiles', profile))) await createProfile(profile, layout.state)
+    const child = wire(new Child(profile, layout.state, layout.patches))
+    await child.request('initialize', { protocolVersion: 1, clientCapabilities: {} }, BOOT_TIMEOUT)
+    // session/load is translated to a fresh child plus session/resume.
+    const result = await child.request('session/resume', params, BOOT_TIMEOUT)
+    child.sessionId = sessionId
+    children.set(sessionId, child)
+    if (entry === undefined) {
+      registry.set(sessionId, { profile, cwd, dshHome: layout.state })
+      saveRegistry()
+    }
+    logLine('session-resume', { session: sessionId, profile, via: msg.method })
+    respond(msg.id, result)
+  }
+
+  const handleSessionList = async (msg) => {
+    const liveIds = new Set(children.keys())
+    const sessions = [...registry.entries()].map(([sessionId, entry]) => ({
+      sessionId,
+      title: entry.title ?? `session ${sessionId.slice(0, 8)}`,
+      cwd: entry.cwd,
+      state: liveIds.has(sessionId) ? 'live' : 'closed',
+    }))
+    respond(msg.id, { sessions })
+  }
+
+  const forwardSession = async (msg) => {
+    const params = msg.params ?? {}
+    const child = children.get(params.sessionId)
+    if (child === undefined) {
+      respondError(msg.id, `sandbox: no live session: ${params.sessionId}`)
+      return
+    }
+    const timeout = msg.method === 'session/prompt' ? PROMPT_TIMEOUT : CALL_TIMEOUT
+    if (msg.method === 'session/prompt' && !registry.get(params.sessionId)?.title) {
+      const entry = registry.get(params.sessionId)
+      const first = (params.prompt ?? []).find((block) => block?.type === 'text')
+      if (first?.text) {
+        entry.title = String(first.text).slice(0, 60)
+        saveRegistry()
+      }
+    }
+    const result = await child.request(msg.method, params, timeout)
+    respond(msg.id, result)
+    if (msg.method === 'session/close') {
+      children.delete(params.sessionId)
+      child.stop()
+      logLine('session-closed', { session: params.sessionId })
+    }
+  }
+
+  const forwardNotification = (msg) => {
+    const child = children.get(msg.params?.sessionId)
+    if (child !== undefined) child.send(msg)
+  }
+
+  const dispatch = (msg) => {
+    if ('id' in msg && ('result' in msg || 'error' in msg)) {
+      const waiter = upstreamPending.get(msg.id)
+      if (waiter !== undefined) {
+        upstreamPending.delete(msg.id)
+        const answer = 'result' in msg ? msg.result : { outcome: { outcome: 'cancelled' } }
+        waiter.child.respond(waiter.childId, answer)
+      }
+      return
+    }
+    const method = msg.method
+    if (method === 'initialize') { run(handleInitialize, msg); return }
+    if (method === 'authenticate') { respond(msg.id, {}); return }
+    if (method === 'session/new') { run(handleSessionNew, msg); return }
+    if (method === 'session/load' || method === 'session/resume') { run(handleSessionResume, msg); return }
+    if (method === 'session/list') { run(handleSessionList, msg); return }
+    if (typeof method === 'string' && method.startsWith('session/')) {
+      if ('id' in msg) run(forwardSession, msg)
+      else forwardNotification(msg)
+      return
+    }
+    if ('id' in msg) respondError(msg.id, `sandbox: method not found: ${method}`)
+  }
+
+  const rl = createInterface({ input: process.stdin })
+  rl.on('line', (line) => {
+    line = line.trim()
+    if (!line) return
+    let msg
+    try { msg = JSON.parse(line) } catch { return }
+    try { dispatch(msg) } catch (error) {
+      if ('id' in msg) respondError(msg.id, `sandbox: ${String(error?.message ?? error)}`)
+    }
+  })
+
+  const disposeAll = () => {
+    for (const child of children.values()) child.stop()
+    children.clear()
+    if (pilot !== undefined) pilot.stop()
+    logLine('sandbox-exit', { children: children.size })
+    return Promise.resolve()
+  }
+  ctx.effect(() => disposeAll, 'acp-sandbox.children')
+}

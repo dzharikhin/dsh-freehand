@@ -1,0 +1,11 @@
+# freehand-dsh root overlay: the root process is dsh, and its ACP bridge is
+# the session router instead of the stock in-process bridge. Children are
+# spawned by the router itself (per-session profiles, per-project DSH_HOME,
+# HOME + project patches); see plugins/acp-sandbox/index.js.
+- id: acp
+  disabled: true
+
+- insert:
+    - id: acp-sandbox
+      name: '../plugins/acp-sandbox/index.js'
+      inject: [acpAppStartup]
