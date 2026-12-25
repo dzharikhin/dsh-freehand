@@ -3,3 +3,7 @@ state/
 # promoted plugin dependencies
 node_modules/
 pnpm-lock.yaml
+
+# dev-branch test artifacts
+__pycache__/
+.venv/
