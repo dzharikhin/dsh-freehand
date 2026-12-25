@@ -105,6 +105,15 @@ def root_registry_path() -> Path:
     return root_home() / "sandbox-registry.json"
 
 
+def sock_path() -> Path:
+    """Control socket of the root router (set into its env at launch)."""
+    env = os.environ.get("FREEHAND_DSH_SOCK")
+    if env:
+        return Path(env)
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+    return Path(runtime) / "freehand-dsh.sock"
+
+
 def vendor_env() -> dict:
     """Environment fragment putting vendored node/dsh/pnpm on PATH."""
     prefix = [str(node_dir() / "bin"), str(dshroot_dir() / "node_modules" / ".bin")]
@@ -120,4 +129,5 @@ def root_env() -> dict:
     env["FREEHAND_DSH_HOME_CONFIG"] = str(home_config_path())
     # FreeHand: no sandbox, no approval prompts for the root and its pilot.
     env["DSH_PERMISSION_MODE"] = "danger-full-access"
+    env["FREEHAND_DSH_SOCK"] = str(sock_path())
     return env

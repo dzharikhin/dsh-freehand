@@ -1,11 +1,13 @@
 """freehand-dsh command line interface (stdlib argparse, no dependencies)."""
 
 import argparse
+import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 
+from . import ctl
 from . import market as market_mod
 from . import paths, vendor
 
@@ -29,25 +31,30 @@ def render_home_config(force: bool = False) -> Path:
     values = {
         "PNPM_BIN": paths.pnpm_bin(),
         "MARKET_INDEX_URL": paths.market_index_url(),
+        "METER_PLUGIN": paths.repo_root() / "plugins" / "meter" / "index.js",
+        "COMPACT_PLUGIN": paths.repo_root() / "plugins" / "compact" / "index.js",
     }
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(_render(template, values))
     return target
 
 
+CONTRACT_BEGIN = "<!-- freehand-dsh:begin (managed by freehand-dsh init; edit freely) -->"
+CONTRACT_END = "<!-- freehand-dsh:end -->"
+
+
 def init_project(directory: Path, force: bool = False) -> Path:
     """Scaffold the project layer (.dsh/) in ``directory``.
 
     Every file is only-if-missing unless ``force`` (tracked-file friendly:
-    user edits and promotions survive).
+    user edits and promotions survive). The layer contract is appended to
+    the project's ``AGENTS.md`` as a managed block — dsh loads AGENTS.md
+    through its standard workspace-instruction chain, so every session sees
+    the contract.
     """
     dsh = Path(directory) / ".dsh"
     dsh.mkdir(parents=True, exist_ok=True)
     files = {
-        "AGENTS.md": _render(
-            (paths.presets_dir() / "AGENTS.md").read_text(),
-            {"HOME_CONFIG": paths.home_config_path()},
-        ),
         "cordis.patch.yml": (paths.presets_dir() / "project.patch.yml").read_text(),
         "package.json": (paths.presets_dir() / "project.package.json").read_text(),
         ".npmrc": f"registry={paths.market_registry_base()}\n",
@@ -58,6 +65,21 @@ def init_project(directory: Path, force: bool = False) -> Path:
             continue
         target.write_text(content)
     (dsh / "skills").mkdir(exist_ok=True)
+
+    agents = Path(directory) / "AGENTS.md"
+    contract = (paths.presets_dir() / "AGENTS.md").read_text().rstrip("\n")
+    if agents.exists():
+        existing = agents.read_text()
+        if CONTRACT_BEGIN not in existing and not force:
+            with open(agents, "a") as fh:
+                fh.write(f"\n{CONTRACT_BEGIN}\n{contract}\n{CONTRACT_END}\n")
+        elif force and CONTRACT_BEGIN in existing:
+            start = existing.index(CONTRACT_BEGIN)
+            end = existing.index(CONTRACT_END) + len(CONTRACT_END)
+            agents.write_text(existing[:start] + f"{CONTRACT_BEGIN}\n{contract}\n{CONTRACT_END}" + existing[end:])
+    else:
+        agents.write_text(f"{CONTRACT_BEGIN}\n{contract}\n{CONTRACT_END}\n")
+
     gitignore = Path(directory) / ".gitignore"
     needed = [line for line in (".dsh/state/", ".dsh/node_modules/") if line]
     if gitignore.exists():
@@ -182,6 +204,65 @@ def cmd_market(args) -> int:
     return 1
 
 
+def cmd_status(args) -> int:
+    try:
+        info = ctl.status()
+    except (ConnectionError, RuntimeError) as exc:
+        print(f"root router unavailable: {exc}", file=sys.stderr)
+        return 1
+    print(f"pid {info.get('pid')} · live {info.get('liveSessions')} / known "
+          f"{info.get('knownSessions')} sessions")
+    print(f"  DSH_HOME  {info.get('dshHome')}")
+    print(f"  HOME cfg  {info.get('homeConfig')}")
+    print(f"  sock      {info.get('sock')}")
+    return 0
+
+
+def cmd_sessions(args) -> int:
+    try:
+        items = ctl.sessions()
+    except (ConnectionError, RuntimeError) as exc:
+        print(f"root router unavailable: {exc}", file=sys.stderr)
+        return 1
+    if not items:
+        print("no sessions")
+        return 0
+    width = max(len(s["sessionId"]) for s in items)
+    for s in items:
+        print(f"{s['sessionId']:{width}}  {s.get('state', '?'):6}  "
+              f"{(s.get('title') or '')[:48]!s:50}  {s.get('cwd', '')}")
+    return 0
+
+
+def cmd_ctl_new(args) -> int:
+    cwd = str(Path(args.cwd).resolve())
+    session_id = ctl.new_session(cwd)
+    print(session_id)
+    return 0
+
+
+def cmd_ctl_send(args) -> int:
+    result = ctl.send(args.session, args.text, timeout=args.timeout)
+    for call in result.get("toolCalls", []):
+        print(f"[tool] {call.get('title')} {json.dumps(call.get('rawInput'))[:160]}",
+              file=sys.stderr)
+    print(result.get("reply", ""))
+    return 0
+
+
+def cmd_ctl_close(args) -> int:
+    ctl.close_session(args.session)
+    print(f"closed {args.session}")
+    return 0
+
+
+def cmd_ctl_logs(args) -> int:
+    result = ctl.logs(args.session, tail=args.tail)
+    for line in result.get("lines", []):
+        print(line)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="freehand-dsh",
@@ -210,6 +291,26 @@ def build_parser() -> argparse.ArgumentParser:
     market_pub = market_sub.add_parser("publish", help="publish a plugin package dir")
     market_pub.add_argument("pkg")
     market_pub.set_defaults(func=cmd_market)
+
+    status = sub.add_parser("status", help="root router status (via control socket)")
+    status.set_defaults(func=cmd_status)
+    sessions = sub.add_parser("sessions", help="list sessions known to the root router")
+    sessions.set_defaults(func=cmd_sessions)
+    ctl_new = sub.add_parser("new", help="create a session (prints its id)")
+    ctl_new.add_argument("--cwd", default=".", help="project directory for the session")
+    ctl_new.set_defaults(func=cmd_ctl_new)
+    ctl_send = sub.add_parser("send", help="send one prompt to a live session")
+    ctl_send.add_argument("session", help="session id")
+    ctl_send.add_argument("text", help="prompt text")
+    ctl_send.add_argument("--timeout", type=float, default=900)
+    ctl_send.set_defaults(func=cmd_ctl_send)
+    ctl_close = sub.add_parser("close", help="close a live session")
+    ctl_close.add_argument("session", help="session id")
+    ctl_close.set_defaults(func=cmd_ctl_close)
+    ctl_logs = sub.add_parser("logs", help="tail a session child's stderr log")
+    ctl_logs.add_argument("session", help="session id")
+    ctl_logs.add_argument("--tail", type=int, default=40)
+    ctl_logs.set_defaults(func=cmd_ctl_logs)
 
     return parser
 

@@ -21,7 +21,8 @@ PROMPT_DICE = (
 def test_live_promotion(root_client, workspace, market_setup):
     dice_version = market_setup["dice_version"]
     prompt = (
-        "Read the workspace instructions you received (.dsh/AGENTS.md) and follow "
+        "Read the workspace instructions you received (AGENTS.md, the "
+        "freehand-dsh section) and follow "
         "the Project layer instructions to promote the dsh-proto-dice plugin "
         f"(version {dice_version}, it provides the dice_roll tool) for this project, so "
         "that every NEW session of this project has it. The market registry is "

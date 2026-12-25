@@ -5,9 +5,11 @@ MARKER: FHDSH-AGENTS-MD
 You run inside a freehand-dsh session: an isolated dsh process. What you can
 extend, and where it applies:
 
-- HOME layer (`{{HOME_CONFIG}}`): the global default for all NEW sessions
-  everywhere. Edit it with bash when a change should outlive this project;
-  keep the provider row (keys come from the environment).
+- HOME layer: the global default patch every session receives (the path is
+  in the HOME config file this harness was launched with; ask the user or
+  check $FREEHAND_DSH_HOME_CONFIG). Edit it with bash when a change should
+  outlive this project; keep the provider row (keys come from the
+  environment).
 - Project layer (`.dsh/cordis.patch.yml` + `.dsh/package.json`): shared by
   every session of THIS project. Edit with bash: new sessions read the file
   at spawn, and running sessions pick the change up through dsh's live

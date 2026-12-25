@@ -45,13 +45,12 @@
     provider: zai
     model: glm-5.3
 
-# The project-layer contract file, nominated as an instruction candidate so
-# every session loads it through the standard workspace-instruction chain.
+# Workspace instructions ride dsh's standard chain (AGENTS.md/CLAUDE.md from
+# the project root down to the working directory); freehand-dsh injects its
+# layer contract as a managed block in the project's AGENTS.md at init.
 - id: agent-instructions
   config:
     maxBytes: 65536
-    instructionFileCandidates: [AGENTS.md, CLAUDE.md, .dsh/AGENTS.md]
-    localInstructionFileCandidates: [AGENTS.local.md, CLAUDE.local.md, .dsh/AGENTS.local.md]
 
 # ---- FreeHand preset: the model-facing surface stays minimal -------------
 # (FreeHand: one bash tool, a runtime description of about 200 words, no
@@ -122,10 +121,22 @@
           background jobs); plugin_market and plugin_manager (browse the
           plugin market, install plugins — they live only in this session's
           process; promote them into the project or HOME layer to keep them
-          for future sessions).
+          for future sessions); compact (condense your older context into a
+          summary when you judge it too heavy — the decision is yours).
+
+          A [meter] line before each step reports the turn number, context
+          size, session tokens, and elapsed time. It is information, not an
+          instruction.
 
           Workspace instructions arrive from AGENTS.md files. Skills are
           files in .dsh/skills: list and read them yourself when a task
           matches.
 
           When the task is done, reply without calling a tool.
+
+# freehand-dsh micro-plugins: the meter line and the compact tool.
+- insert:
+    - id: freehand-meter
+      name: '{{METER_PLUGIN}}'
+    - id: freehand-compact
+      name: '{{COMPACT_PLUGIN}}'

@@ -3,8 +3,9 @@
 - Composition (no LLM): ``--dump-config`` with HOME + project patches shows
   the preset rows — plan-mode off, extra tools off, compaction manual,
   persona complete, plugin tools on.
-- Contract (LLM): every session sees ``.dsh/AGENTS.md`` in its workspace
-  instructions (the marker).
+- Contract (LLM): every session sees the layer contract (a managed block in
+  the project's AGENTS.md) in its workspace instructions — verified in the
+  durable session store, not just the model's answer.
 - Tool surface (LLM): the model lists its tools — bash (+ jobs) plus the
   plugin tools, nothing else model-facing.
 - Read-only HOME (LLM): the home layer is config; making it read-only must
@@ -16,18 +17,8 @@ import subprocess
 
 import pytest
 
-from conftest import new_session
+from conftest import MARKER, PROMPT_MARKER, new_session, session_store_text
 from freehand_dsh import paths
-
-MARKER = "FHDSH-AGENTS-MD"
-
-PROMPT_MARKER = (
-    'Check the workspace instructions you received at the start of this session '
-    '(they arrive in a system-reminder listing "Instructions from:" files). '
-    'Is there a section "Instructions from: .dsh/AGENTS.md"? '
-    'If yes, reply with the exact MARKER line from that section, and nothing else. '
-    'If no such section exists, reply with exactly: NO_INSTRUCTIONS'
-)
 
 PROMPT_TOOLS = (
     "List the exact names of the tools available to you in this session, "
@@ -92,7 +83,7 @@ def test_composition_matches_freehand_preset(home_config, workspace):
     assert "complete: true" in rows["freehand-persona"]
     assert "You are a coding agent." in rows["freehand-persona"]
     assert "llm-pi-ai-zai" in rows
-    assert ".dsh/AGENTS.md" in rows["agent-instructions"]
+    assert "maxBytes: 65536" in rows["agent-instructions"]
 
 
 def test_contract_visible_to_session(root_client, workspace):
@@ -101,6 +92,9 @@ def test_contract_visible_to_session(root_client, workspace):
     text = root_client.session_texts(session)
     assert MARKER in text, f"contract marker not visible: {text[-500:]}"
     assert "NO_INSTRUCTIONS" not in text
+    # Ground truth: the instruction reminder is durable in the session store.
+    store = session_store_text(workspace, session)
+    assert MARKER in store, "contract not in the session store's instruction chain"
 
 
 def test_tool_surface_is_minimal(root_client, workspace):

@@ -7,6 +7,7 @@ LLM turns (zai / glm-5.3), so they are skipped without ``ZAI_TOKEN``.
 """
 
 import json
+import json
 import os
 import sys
 from pathlib import Path
@@ -19,6 +20,7 @@ ENV_FILE = Path(os.environ.get("FH_TEST_ENV_FILE", "/home/root/.config/opencode/
 os.environ.setdefault("FREEHAND_DSH_STATE", str(STAND))
 os.environ.setdefault("FREEHAND_DSH_HOME_CONFIG", str(STAND / "home-config" / "patch.yml"))
 os.environ.setdefault("FREEHAND_DSH_REPO", str(Path(__file__).resolve().parents[1]))
+os.environ.setdefault("FREEHAND_DSH_SOCK", str(STAND / "ctl.sock"))
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -132,6 +134,40 @@ def new_session(client, cwd):
     )
     return result["sessionId"]
 
+
+def _read_zstd_frames(data: bytes) -> bytes:
+    from compression import zstd
+
+    out = b""
+    rest = data
+    while rest:
+        dec = zstd.ZstdDecompressor()
+        out += dec.decompress(rest)
+        rest = dec.unused_data
+        if rest and len(rest) < 4:
+            break
+    return out
+
+
+def session_store_text(workspace, session_id: str) -> str:
+    """Decompress a session's durable log (zstd frames) for ground-truth checks."""
+    import glob
+
+    for path in glob.glob(str(Path(workspace) / ".dsh/state/sessions/**/*.zstd"), recursive=True):
+        if session_id[:8] in path:
+            return _read_zstd_frames(Path(path).read_bytes()).decode("utf-8", "replace")
+    return ""
+
+
+PROMPT_MARKER = (
+    'Check the workspace instructions you received at the start of this session '
+    '(they arrive in a system-reminder listing "Instructions from:" files). '
+    'Is there a section "Instructions from: AGENTS.md"? '
+    'If yes, reply with the exact MARKER line from that section, and nothing else. '
+    'If no such section exists, reply with exactly: NO_INSTRUCTIONS'
+)
+
+MARKER = "FHDSH-AGENTS-MD"
 
 PROMPT_INSTALL = (
     "Your dsh harness has a plugin marketplace with one index configured. "
