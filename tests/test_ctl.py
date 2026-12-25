@@ -5,7 +5,7 @@ appears in the ACP registry, and a prompt sent from the CLI produces a real
 model turn.
 """
 
-from freehand_dsh import ctl
+from dsh_freehand import ctl
 
 from conftest import new_session
 
@@ -15,8 +15,8 @@ def test_status_reports_the_running_root(root_client):
     assert info["liveSessions"] >= 0
     assert info["knownSessions"] >= 0
     assert info["dshHome"]
-    assert info["seedProfile"] == "freehand-dsh"
-    assert "freehand-dsh" in info["seedPatch"]
+    assert info["seedProfile"] == "dsh-freehand"
+    assert "dsh-freehand" in info["seedPatch"]
 
 
 def test_ctl_session_is_visible_to_acp(root_client, workspace):

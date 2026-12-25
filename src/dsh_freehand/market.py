@@ -122,12 +122,12 @@ def regenerate_index(market_dir: Path, registry_base: str) -> None:
                 "name": meta["name"],
                 "title": meta["name"],
                 "description": latest_body.get("description", ""),
-                "author": "freehand-dsh local market",
+                "author": "dsh-freehand local market",
                 "versions": versions,
             })
     index = {
         "format": 1,
-        "title": {"en": "freehand-dsh local market"},
+        "title": {"en": "dsh-freehand local market"},
         "plugins": plugins,
     }
     (market_dir / "index.json").write_text(json.dumps(index, indent=1))
@@ -189,7 +189,7 @@ def start_server_thread(market_dir: Path, port: int = 0) -> tuple:
 def serve(market_dir: Path, port: int) -> None:
     """Serve the market in the foreground (CLI ``market serve``)."""
     server = _make_server(Path(market_dir), port)
-    print(f"freehand-dsh market on http://127.0.0.1:{port}/index.json", flush=True)
+    print(f"dsh-freehand market on http://127.0.0.1:{port}/index.json", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

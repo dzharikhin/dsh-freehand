@@ -14,9 +14,10 @@
 
 import re
 import subprocess
+from pathlib import Path
 
 from conftest import MARKER, PROMPT_MARKER, new_session, session_store_text
-from freehand_dsh import paths
+from dsh_freehand import paths
 
 PROMPT_TOOLS = (
     "List the exact names of the tools available to you in this session, "
@@ -32,20 +33,30 @@ BANNED_TOOLS = [
 
 
 def _composed_rows(workspace) -> dict:
-    """Rows of the composed config a session child would boot with."""
+    """Rows of the composed config a session child would boot with.
+
+    Uses a scratch probe DSH_HOME (no home layer) so the measurement covers
+    exactly what the router passes: seed patch + project patch.
+    """
+    import tempfile
+
     profile = "preset-probe"
-    profile_dir = paths.root_home() / "profiles" / profile
-    args = [str(paths.dsh_bin()), "--profile", profile]
-    if not profile_dir.exists():
-        args += ["--from-default-profile", "acp"]
+    probe_home = Path(tempfile.mkdtemp(prefix="fh-probe-home-"))
+    env = paths.root_env()
+    env["DSH_HOME"] = str(probe_home)
+    args = [str(paths.dsh_bin()), "--profile", profile,
+            "--from-default-profile", "acp", "--dump-config"]
+    warmup = subprocess.run(args, env=env, capture_output=True, text=True, timeout=300)
+    assert warmup.returncode == 0, warmup.stderr[-2000:]
     seed_patch = paths.root_home() / "profiles" / paths.SEED_PROFILE / "cordis.patch.yml"
-    args += ["--patch", str(seed_patch)]
+    args = [str(paths.dsh_bin()), "--profile", profile,
+            "--patch", str(seed_patch)]
     project_patch = workspace / ".dsh" / "cordis.patch.yml"
     if project_patch.exists():
         args += ["--patch", str(project_patch)]
     args += ["--dump-config"]
     result = subprocess.run(
-        args, env=paths.root_env(), capture_output=True, text=True, timeout=300,
+        args, env=env, capture_output=True, text=True, timeout=300,
     )
     assert result.returncode == 0, result.stderr[-2000:]
     rows = {}
@@ -76,15 +87,18 @@ def test_composition_matches_freehand_preset(workspace):
     assert "auto: false" in rows["compaction-basic"]
     assert "disabled: false" in rows["tool-plugin-manager"]
     assert "plugin-market" in rows, "plugin-market service row missing"
-    assert paths.market_index_url() in rows["plugin-market"], "market index not configured"
+    assert "wangyutansheng/dsh-market-index/main/index.json" in rows["plugin-market"], \
+        "the public community index is not configured"
     assert "tool-plugin-market" in rows, "plugin_market tool row missing"
-    assert "freehand-persona" in rows
-    assert "complete: true" in rows["freehand-persona"]
-    assert "You are a coding agent." in rows["freehand-persona"]
-    assert "llm-pi-ai-zai" in rows
+    assert "dsh-freehand-persona" in rows
+    assert "complete: true" in rows["dsh-freehand-persona"]
+    assert "You are a coding agent." in rows["dsh-freehand-persona"]
+    # Provider/model selection is the user's ~/.dsh domain, not ours.
+    assert "llm-pi-ai-zai" not in rows, "provider route leaked into the preset"
+    assert "pnpmCommand" not in rows["plugin-manager"], "pnpm should resolve from PATH"
     assert "maxBytes: 65536" in rows["agent-instructions"]
-    assert "plugins/meter/index.js" in rows["freehand-meter"]
-    assert "plugins/compact/index.js" in rows["freehand-compact"]
+    assert "plugins/meter/index.js" in rows["dsh-freehand-meter"]
+    assert "plugins/compact/index.js" in rows["dsh-freehand-compact"]
 
 
 def test_contract_visible_to_session(root_client, workspace):

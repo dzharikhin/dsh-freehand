@@ -21,7 +21,7 @@ import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-export const name = 'freehand-meter'
+export const name = 'dsh-freehand-meter'
 
 export const inject = ['agents', 'sessionProjections', 'tokenMeter']
 
@@ -119,12 +119,12 @@ export async function apply(ctx) {
     try {
       text = await renderLine(agent, turn, step)
     } catch (error) {
-      console.error(`[freehand-meter] render failed: ${error?.stack ?? String(error)}`)
+      console.error(`[dsh-freehand-meter] render failed: ${error?.stack ?? String(error)}`)
     }
     if (text === undefined) return decision
     // The line rides the request only (it is not durable session history);
     // stderr makes it observable through `freehand-dsh logs`.
-    console.error(`[freehand-meter] ${text}`)
+    console.error(`[dsh-freehand-meter] ${text}`)
     return {
       ...decision,
       messages: [

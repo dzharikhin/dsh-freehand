@@ -22,7 +22,7 @@ def test_session_new_returns_config_options(root_client, workspace):
 
 
 def test_registry_persisted_on_disk(root_client, workspace):
-    from freehand_dsh import paths
+    from dsh_freehand import paths
 
     session = new_session(root_client, workspace)
     root_client.request("session/close", {"sessionId": session}, timeout=180)

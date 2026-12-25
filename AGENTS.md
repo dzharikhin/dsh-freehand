@@ -1,4 +1,4 @@
-# AGENTS.md — freehand-dsh
+# AGENTS.md — dsh-freehand
 
 Toolkit for running dsh (DeepSeek Harness) in isolated, extensible sessions.
 Sessions run as **plain dsh** — the toolkit is configuration: two dsh
@@ -11,45 +11,52 @@ Setup is **shell scripts that mirror README.md** step by step:
 ```sh
 scripts/setup.sh                    # machine: two dsh profiles + plugins symlinks + patches
 scripts/project-init.sh <dir>       # per project: .dsh/ scaffold + AGENTS.md contract block
-dsh --profile freehand-dsh-root     # THE launch command (AgentDock agent command; no wrapper)
+dsh --profile dsh-freehand-root     # THE launch command (AgentDock agent command; no wrapper)
 
 python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'   # stdlib-only runtime, pytest in dev
-.venv/bin/freehand-dsh doctor                                # verify the setup (--vendor: install pinned node+dsh)
-.venv/bin/freehand-dsh market serve|publish                  # local plugin market (index + npm registry)
-.venv/bin/freehand-dsh status|sessions|new|send|close|logs   # CLI control plane (unix socket)
+.venv/bin/dsh-freehand doctor                                # verify the setup (--vendor: install pinned node+dsh)
+.venv/bin/dsh-freehand market serve|publish                  # local plugin market (index + npm registry)
+.venv/bin/dsh-freehand status|sessions|new|send|close|logs   # CLI control plane (unix socket)
 .venv/bin/pytest tests/ -v                                   # integration tests (need ZAI_TOKEN)
 ```
 
 State for tests lives under `FREEHAND_DSH_STATE` (default
-`~/.local/state/freehand-dsh/`): `vendor/` (node, dshroot),
+`~/.local/state/dsh-freehand/`): `vendor/` (node, dshroot),
 `home/` (test root DSH_HOME + router registry), `market/`. Every path goes
 through `src/freehand_dsh/paths.py` — env overrides first, never hardcode.
 
 ## Architecture
 
 ```
-ACP client (AgentDock) / freehand-dsh CLI (unix socket)
+ACP client (AgentDock) / dsh-freehand CLI (unix socket)
         ▼
-root dsh: dsh --profile freehand-dsh-root
+root dsh: dsh --profile dsh-freehand-root
   (profile patch: acp off, plugins/acp-sandbox in — the ACP router + control socket)
         │ session/new → spawn child
         ▼
 child dsh: --profile sess-XXXX --from-default-profile acp \
-             --patch ~/.dsh/profiles/freehand-dsh/cordis.patch.yml \   ← seed (global default)
+             --patch ~/.dsh/profiles/dsh-freehand/cordis.patch.yml \   ← seed (global default)
              --patch <ws>/.dsh/cordis.patch.yml                        ← project (wins)
   env DSH_HOME=<ws>/.dsh/state   DSH_PERMISSION_MODE=danger-full-access
 ```
 
 Layer order per child (later wins, per dsh CLI reference):
 bundles → profile patch (empty) → home (absent; state dir) → seed patch →
-project patch. Layers:
+user home patch (`~/.dsh/cordis.patch.yml`, passed by the router when it
+exists) → project patch. Layers:
 
-- **Seed profile** (`~/.dsh/profiles/freehand-dsh/cordis.patch.yml`, written
-  by `scripts/setup.sh` from `presets/profiles/freehand-dsh.patch.yml`): the
+- **Seed profile** (`~/.dsh/profiles/dsh-freehand/cordis.patch.yml`, written
+  by `scripts/setup.sh` from `presets/profiles/dsh-freehand.patch.yml`): the
   global default for all new sessions. Read-only-friendly: config, not
-  state. `plugins` beside it is a symlink into this repository.
+  state. `plugins` beside it is a symlink into this repository. Contains NO
+  provider/model rows — those belong to the user's `~/.dsh`; the seed's
+  market indexes default to the public community index
+  (wangyutansheng/dsh-market-index, format-1, refreshed daily).
+- **User home layer** (`~/.dsh/cordis.patch.yml`): providers, default model,
+  any machine-local preferences. Passed by the router after the seed patch —
+  user configuration wins over the preset.
 - **Project config** (`<ws>/.dsh/`): `cordis.patch.yml`, `package.json`,
-  `.npmrc`, `skills/`, and `state/` (child DSH_HOME, gitignored). The layer
+  `skills/`, and `state/` (child DSH_HOME, gitignored). The layer
   contract is a managed block in the project's `AGENTS.md` (appended by
   `scripts/project-init.sh`, only-if-missing) — nested `.dsh/AGENTS.md` is
   NOT a valid dsh instruction candidate.

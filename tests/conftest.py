@@ -2,7 +2,7 @@
 
 The whole toolkit is pointed at a scratch stand (``/tmp/opencode/fh-stand`` by
 default) through the ``FREEHAND_DSH_*`` env overrides resolved in
-``freehand_dsh.paths``. The stand is built by the SAME scripts the README
+``dsh_freehand.paths``. The stand is built by the SAME scripts the README
 documents (``scripts/setup.sh``, ``scripts/project-init.sh``), so the tests
 verify the documented setup path. Tests drive the real root router over ACP
 with real LLM turns (zai / glm-5.3), so they are skipped without
@@ -27,8 +27,8 @@ os.environ.setdefault("FREEHAND_DSH_SOCK", str(STAND / "ctl.sock"))
 
 sys.path.insert(0, str(REPO / "src"))
 
-from freehand_dsh import paths, vendor  # noqa: E402
-from freehand_dsh.acp import AcpClient, read_env_file  # noqa: E402
+from dsh_freehand import paths, vendor  # noqa: E402
+from dsh_freehand.acp import AcpClient, read_env_file  # noqa: E402
 
 
 @pytest.fixture(scope="session")
@@ -62,7 +62,7 @@ def market_setup(stand):
     dice = REPO / "examples" / "dsh-proto-dice"
     port = _bind_port()
     registry_base = paths.market_registry_base(port)
-    market_module = __import__("freehand_dsh.market", fromlist=["publish"])
+    market_module = __import__("dsh_freehand.market", fromlist=["publish"])
     market_module.publish(dice, market_dir, registry_base)
     server, bound = market_module.start_server_thread(market_dir, port)
     os.environ["FREEHAND_DSH_MARKET_PORT"] = str(bound)
@@ -90,14 +90,32 @@ def _bind_port() -> int:
 
 @pytest.fixture(scope="session")
 def profiles_setup(stand, market_setup):
-    """Run scripts/setup.sh against the stand (the documented machine setup)."""
+    """Run scripts/setup.sh against the stand (the documented machine setup),
+    then write the stand's USER home layer (~/.dsh/cordis.patch.yml analog):
+    provider route + default model — the user's domain, not the preset's."""
     _run_script("setup.sh", {
         "DSH_HOME": str(stand / "home"),
         "FREEHAND_DSH_REPO": str(REPO),
-        "FREEHAND_DSH_PNPM": str(paths.pnpm_bin()),
-        "FREEHAND_DSH_MARKET_INDEX": os.environ["FREEHAND_DSH_MARKET_INDEX"],
         "FREEHAND_DSH_SOCK": str(STAND / "ctl.sock"),
+        "FREEHAND_DSH_LOCAL_MARKET_INDEX": os.environ["FREEHAND_DSH_MARKET_INDEX"],
     })
+    home_patch = stand / "home" / "cordis.patch.yml"
+    home_patch.write_text("""# Test-stand user layer: providers + default model (the user's domain).
+- insert:
+    - id: llm-pi-ai-zai
+      name: '@deepseek-ai/dsh-llm-pi-ai/provider'
+      config:
+        provider: zai
+        apiKeyEnv: ZAI_TOKEN
+- id: acp
+  config:
+    provider: zai
+    model: glm-5.3
+- id: agent-default-model
+  config:
+    provider: zai
+    model: glm-5.3
+""")
     return paths.root_home() / "profiles"
 
 
@@ -189,7 +207,7 @@ PROMPT_MARKER = (
     'If no such section exists, reply with exactly: NO_INSTRUCTIONS'
 )
 
-MARKER = "FHDSH-AGENTS-MD"
+MARKER = "DSH-FREEHAND-MARKER"
 
 PROMPT_INSTALL = (
     "Your dsh harness has a plugin marketplace with one index configured. "

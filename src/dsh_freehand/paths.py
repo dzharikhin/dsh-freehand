@@ -1,4 +1,4 @@
-"""Path and URL resolution for freehand-dsh.
+"""Path and URL resolution for dsh-freehand.
 
 Every location is derived here, environment override first. Tests point the
 whole toolkit at a scratch stand by setting ``FREEHAND_DSH_STATE``.
@@ -7,10 +7,16 @@ whole toolkit at a scratch stand by setting ``FREEHAND_DSH_STATE``.
 import os
 from pathlib import Path
 
-TOOLKIT_NAME = "freehand-dsh"
+TOOLKIT_NAME = "dsh-freehand"
 
-ROOT_PROFILE = "freehand-dsh-root"
-SEED_PROFILE = "freehand-dsh"
+ROOT_PROFILE = "dsh-freehand-root"
+SEED_PROFILE = "dsh-freehand"
+
+# The public community market index (regenerated daily from the
+# awesome-dsh-plugin catalog) — the default `indexes` entry of the seed.
+PUBLIC_MARKET_INDEX = (
+    "https://raw.githubusercontent.com/wangyutansheng/dsh-market-index/main/index.json"
+)
 
 
 def repo_root() -> Path:
@@ -18,7 +24,7 @@ def repo_root() -> Path:
     env = os.environ.get("FREEHAND_DSH_REPO")
     if env:
         return Path(env).resolve()
-    # src/freehand_dsh/paths.py -> repo root (editable install layout)
+    # src/dsh_freehand/paths.py -> repo root (editable install layout)
     return Path(__file__).resolve().parents[2]
 
 
@@ -28,7 +34,7 @@ def state_dir() -> Path:
     if env:
         return Path(env).resolve()
     xdg = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
-    return Path(xdg) / "freehand-dsh"
+    return Path(xdg) / "dsh-freehand"
 
 
 def root_home() -> Path:
@@ -76,11 +82,6 @@ def market_port() -> int:
     return int(os.environ.get("FREEHAND_DSH_MARKET_PORT", "8123"))
 
 
-def market_index_url() -> str:
-    env = os.environ.get("FREEHAND_DSH_MARKET_INDEX")
-    if env:
-        return env
-    return f"http://127.0.0.1:{market_port()}/index.json"
 
 
 def market_registry_base(port: int | None = None) -> str:
@@ -111,7 +112,7 @@ def sock_path() -> Path:
     if env:
         return Path(env)
     runtime = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
-    return Path(runtime) / "freehand-dsh.sock"
+    return Path(runtime) / "dsh-freehand.sock"
 
 
 def vendor_env() -> dict:

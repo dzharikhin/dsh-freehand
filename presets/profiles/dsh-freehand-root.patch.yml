@@ -1,8 +1,8 @@
-# freehand-dsh ROOT profile patch — this profile is the session router:
+# dsh-freehand ROOT profile patch — this profile is the session router:
 # its ACP bridge is plugins/acp-sandbox (spawned children carry the stock
-# bridge). Lives at ~/.dsh/profiles/freehand-dsh-root/cordis.patch.yml
+# bridge). Lives at ~/.dsh/profiles/dsh-freehand-root/cordis.patch.yml
 # (written by scripts/setup.sh); `plugins` beside it is a symlink into the
-# freehand-dsh repository.
+# dsh-freehand repository.
 - id: acp
   disabled: true
 

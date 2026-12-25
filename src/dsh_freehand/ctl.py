@@ -2,7 +2,7 @@
 
 The same API is curl-able for debugging::
 
-    curl --unix-socket ~/.local/state/freehand-dsh/sock http://localhost/status
+    curl --unix-socket ~/.local/state/dsh-freehand/sock http://localhost/status
 """
 
 import http.client
@@ -32,7 +32,7 @@ def request(method: str, path: str, body=None, timeout: float = 600, sock=None) 
     if not Path(sock_path).exists():
         raise ConnectionError(
             f"no root router control socket at {sock_path} — "
-            "start one with: freehand-dsh root"
+            "start one with: dsh-freehand root"
         )
     conn = UnixHTTP(sock_path, timeout=timeout)
     try:

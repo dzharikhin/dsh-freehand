@@ -18,7 +18,6 @@ from . import paths
 NODE_VERSION = "24.24.0"
 DSH_VERSION = "0.3.0-rc.4"
 DSH_PLUGIN_MARKET_VERSION = "0.3.0-rc.4"
-DSH_LLM_PI_AI_VERSION = "0.3.0-rc.4"
 PNPM_VERSION = "10.34.10"
 
 NODE_DIST = "https://nodejs.org/dist"
@@ -69,13 +68,12 @@ def install_node() -> Path:
 
 def _dshroot_package_json() -> dict:
     return {
-        "name": "freehand-dsh-vendor",
+        "name": "dsh-freehand-vendor",
         "private": True,
-        "description": "Pinned dsh installation for freehand-dsh.",
+        "description": "Pinned dsh installation for dsh-freehand.",
         "dependencies": {
             "@deepseek-ai/dsh": DSH_VERSION,
             "@deepseek-ai/dsh-plugin-market": DSH_PLUGIN_MARKET_VERSION,
-            "@deepseek-ai/dsh-llm-pi-ai": DSH_LLM_PI_AI_VERSION,
             "pnpm": PNPM_VERSION,
         },
     }

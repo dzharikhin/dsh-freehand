@@ -1,8 +1,8 @@
-"""freehand-dsh command line: doctor, market, control plane (stdlib only).
+"""dsh-freehand command line: doctor, market, control plane (stdlib only).
 
 Setup is intentionally NOT here: scripts/setup.sh and
 scripts/project-init.sh mirror the manual instructions in README.md, and
-plain `dsh --profile freehand-dsh-root` is the launch command.
+plain `dsh --profile dsh-freehand-root` is the launch command.
 """
 
 import argparse
@@ -37,7 +37,7 @@ def cmd_doctor(args) -> int:
         check("dsh", True, f"vendored: {paths.dsh_bin()} (not on PATH)")
     else:
         check("dsh", dsh_on_path, "on PATH" if dsh_on_path else
-              "not on PATH — install dsh or run: freehand-dsh doctor --vendor")
+              "not on PATH — install dsh or run: dsh-freehand doctor --vendor")
 
     dsh_home = Path(os.environ.get("DSH_HOME") or str(Path.home() / ".dsh"))
     profiles = dsh_home / "profiles"
@@ -58,17 +58,15 @@ def cmd_doctor(args) -> int:
     pnpm = os.environ.get("FREEHAND_DSH_PNPM") or shutil.which("pnpm")
     check("pnpm", bool(pnpm), str(pnpm or "not found"))
 
-    # market reachability (warning-only)
+    # market reachability (warning-only): the public community index.
     import urllib.request
 
-    index_url = paths.market_index_url()
     try:
-        with urllib.request.urlopen(index_url, timeout=3) as resp:
+        with urllib.request.urlopen(paths.PUBLIC_MARKET_INDEX, timeout=10) as resp:
             resp.read(64)
-        check("market index", True, index_url)
+        check("public market index", True, paths.PUBLIC_MARKET_INDEX)
     except Exception as exc:
-        print(f"[warn] market index unreachable: {index_url} ({exc})")
-        print("       start it with: freehand-dsh market serve")
+        print(f"[warn] public market index unreachable: {paths.PUBLIC_MARKET_INDEX} ({exc})")
 
     # credentials (warning-only)
     for var in ("ZAI_TOKEN", "DEEPSEEK_API_KEY"):
@@ -153,13 +151,13 @@ def cmd_ctl_logs(args) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="freehand-dsh",
-        description="Auxiliary CLI for the freehand-dsh dsh profiles. "
+        prog="dsh-freehand",
+        description="Auxiliary CLI for the dsh-freehand dsh profiles. "
                     "Sessions themselves run as plain `dsh --profile ...`.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    doctor = sub.add_parser("doctor", help="verify the freehand-dsh setup")
+    doctor = sub.add_parser("doctor", help="verify the dsh-freehand setup")
     doctor.add_argument("--vendor", action="store_true",
                         help="install a pinned node+dsh into the state dir first "
                              "(for machines without dsh; used by the test stand)")

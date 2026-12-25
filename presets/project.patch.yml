@@ -1,6 +1,6 @@
-# freehand-dsh project layer — one YAML list of loader patch entries.
+# dsh-freehand project layer — one YAML list of loader patch entries.
 # Shared by every session of this project: new sessions read it at spawn,
 # live sessions pick changes up through dsh's HMR. Later patches win.
-# Promotion recipe: see the freehand-dsh section in AGENTS.md.
+# Promotion recipe: see the dsh-freehand section in AGENTS.md.
 # When adding the first row, replace the [] placeholder line below.
 []

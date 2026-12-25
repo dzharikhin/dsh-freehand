@@ -38,11 +38,13 @@ export const name = 'acp-sandbox'
 
 const ROOT_DSH_HOME = process.env.DSH_HOME ?? join(homedir(), '.dsh')
 // The seed profile carries the FreeHand preset; the router passes its patch
-// to every child as the first overlay (the project patch, when present, is
-// second and wins). Edit ~/.dsh/profiles/freehand-dsh/cordis.patch.yml to
-// change the global default for all NEW sessions.
-const SEED_PROFILE = process.env.FREEHAND_DSH_SEED_PROFILE ?? 'freehand-dsh'
+// to every child as the first overlay. The root process's own home layer
+// (~/.dsh/cordis.patch.yml — providers, default model, the user's machine
+// preferences) is passed right after it, so user configuration wins over
+// the preset. The project patch, when present, is last and wins over both.
+const SEED_PROFILE = process.env.FREEHAND_DSH_SEED_PROFILE ?? 'dsh-freehand'
 const SEED_PATCH = join(ROOT_DSH_HOME, 'profiles', SEED_PROFILE, 'cordis.patch.yml')
+const USER_HOME_PATCH = join(ROOT_DSH_HOME, 'cordis.patch.yml')
 const SOCK_PATH = process.env.FREEHAND_DSH_SOCK ?? ''
 const REGISTRY_PATH = join(ROOT_DSH_HOME, 'sandbox-registry.json')
 const LOG_DIR = join(ROOT_DSH_HOME, 'logs', 'sandbox-children')
@@ -65,6 +67,7 @@ const projectLayout = (cwd) => {
   const state = join(cwd, '.dsh', 'state')
   const patches = []
   if (existsSync(SEED_PATCH)) patches.push(SEED_PATCH)
+  if (existsSync(USER_HOME_PATCH)) patches.push(USER_HOME_PATCH)
   const project = join(cwd, '.dsh', 'cordis.patch.yml')
   if (existsSync(project)) patches.push(project)
   return { state, patches }
@@ -295,6 +298,7 @@ export function apply(ctx, config = {}) {
     dshHome: ROOT_DSH_HOME,
     seedProfile: SEED_PROFILE,
     seedPatch: SEED_PATCH,
+    userHomePatch: USER_HOME_PATCH,
     sock: SOCK_PATH || null,
     liveSessions: children.size,
     knownSessions: registry.size,

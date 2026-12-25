@@ -12,7 +12,7 @@
  * plugin executes it on the agent's next transition to idle and reports the
  * outcome to the child's stderr (observable through `freehand-dsh logs`).
  */
-export const name = 'freehand-compact'
+export const name = 'dsh-freehand-compact'
 
 export const inject = ['tools', 'compaction', 'agents']
 
@@ -52,21 +52,21 @@ export function apply(ctx) {
       const status = payload?.status
       if (status !== 'idle' || !pending.has(agent)) return
       pending.delete(agent)
-      console.error('[freehand-compact] running compaction on idle agent')
+      console.error('[dsh-freehand-compact] running compaction on idle agent')
       ctx.compaction.compactNow(agent, compactionAbort.signal, 'freehand-compact')
         .then((result) => {
           if (result === null) {
-            console.error('[freehand-compact] no compactable history yet')
+            console.error('[dsh-freehand-compact] no compactable history yet')
             return
           }
-          console.error(`[freehand-compact] Compacted ${result.shadowedSeqs.length} `
+          console.error(`[dsh-freehand-compact] Compacted ${result.shadowedSeqs.length} `
             + `history items (~${result.shadowedTokenCount} tokens)`)
         })
         .catch((error) => {
-          console.error(`[freehand-compact] compaction failed: ${String(error?.message ?? error)}`)
+          console.error(`[dsh-freehand-compact] compaction failed: ${String(error?.message ?? error)}`)
         })
     } catch (error) {
-      console.error(`[freehand-compact] status handling failed: ${String(error?.message ?? error)}`)
+      console.error(`[dsh-freehand-compact] status handling failed: ${String(error?.message ?? error)}`)
     }
   })
 

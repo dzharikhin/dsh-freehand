@@ -1,16 +1,28 @@
-# freehand-dsh SEED profile patch — the global default every session child
+# dsh-freehand SEED profile patch — the global default every session child
 # receives as its first --patch overlay (the router passes this file).
-# Lives at ~/.dsh/profiles/freehand-dsh/cordis.patch.yml (written by
+# Lives at ~/.dsh/profiles/dsh-freehand/cordis.patch.yml (written by
 # scripts/setup.sh); `plugins` beside it is a symlink into the repository.
-# Sessions may edit this file with bash: changes apply to all NEW sessions
-# (each child reads it at spawn). Keep the provider row intact.
-
-- insert:
-    - id: llm-pi-ai-zai
-      name: '@deepseek-ai/dsh-llm-pi-ai/provider'
-      config:
-        provider: zai
-        apiKeyEnv: ZAI_TOKEN
+# Sessions may edit this file with bash: changes apply to all NEW sessions.
+#
+# Providers and the default model are NOT configured here — they live in
+# YOUR ~/.dsh/cordis.patch.yml (the dsh home layer), which the router passes
+# to every session right after this patch, so your configuration wins.
+# If ~/.dsh/cordis.patch.yml does not exist yet, create it; minimal example:
+#
+# - insert:
+#     - id: llm-pi-ai-zai
+#       name: '@deepseek-ai/dsh-llm-pi-ai/provider'
+#       config:
+#         provider: zai
+#         apiKeyEnv: ZAI_TOKEN
+# - id: acp
+#   config:
+#     provider: zai
+#     model: glm-5.3
+# - id: agent-default-model
+#   config:
+#     provider: zai
+#     model: glm-5.3
 
 # Live configuration reload: a plugin install applies to the running session
 # (the process hosts exactly one session).
@@ -21,34 +33,20 @@
 - id: tool-plugin-manager
   disabled: false
 
-# Plugin market: community indexes and/or the local freehand-dsh market.
+# Plugin market: the public community index (regenerated daily from the
+# awesome-dsh-plugin catalog; installs resolve through npmmirror). Add your
+# own sources (e.g. a local market URL) to this list.
 - insert:
     - id: plugin-market
       name: '@deepseek-ai/dsh-plugin-market'
       config:
         indexes:
-          - {{MARKET_INDEX_URL}}
+          - https://raw.githubusercontent.com/wangyutansheng/dsh-market-index/main/index.json
     - id: tool-plugin-market
       name: '@deepseek-ai/dsh-plugin-market/tools'
 
-# pnpm for package operations (rendered by setup from `command -v pnpm`).
-- id: plugin-manager
-  config:
-    pnpmCommand: {{PNPM_BIN}}
-
-# ACP sessions start on the zai route.
-- id: acp
-  config:
-    provider: zai
-    model: glm-5.3
-
-- id: agent-default-model
-  config:
-    provider: zai
-    model: glm-5.3
-
 # Workspace instructions ride dsh's standard chain (AGENTS.md/CLAUDE.md from
-# the project root down to the working directory); freehand-dsh injects its
+# the project root down to the working directory); dsh-freehand injects its
 # layer contract as a managed block in the project's AGENTS.md at project
 # init.
 - id: agent-instructions
@@ -108,7 +106,7 @@
 
 # The FreeHand persona: this prefix IS the complete system prompt.
 - insert:
-    - id: freehand-persona
+    - id: dsh-freehand-persona
       name: '@deepseek-ai/dsh-persona'
       config:
         complete: true
@@ -137,9 +135,9 @@
 
           When the task is done, reply without calling a tool.
 
-# freehand-dsh micro-plugins: the meter line and the compact tool.
+# dsh-freehand micro-plugins: the meter line and the compact tool.
 - insert:
-    - id: freehand-meter
+    - id: dsh-freehand-meter
       name: './plugins/meter/index.js'
-    - id: freehand-compact
+    - id: dsh-freehand-compact
       name: './plugins/compact/index.js'

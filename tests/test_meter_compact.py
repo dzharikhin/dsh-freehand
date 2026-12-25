@@ -10,7 +10,7 @@
 import re
 
 from conftest import new_session
-from freehand_dsh import ctl
+from dsh_freehand import ctl
 
 PROMPT_METER = (
     "A [meter] line is injected into your context before each model step. "
@@ -71,7 +71,7 @@ def test_compact_tool_is_callable(root_client, workspace):
     for _ in range(30):
         time.sleep(2)
         outcome = "\n".join(ctl.logs(session, tail=30).get("lines", []))
-        if "freehand-compact] Compacted" in outcome or "compaction failed" in outcome:
+        if "dsh-freehand-compact] Compacted" in outcome or "compaction failed" in outcome:
             break
-    assert "freehand-compact] Compacted" in outcome, f"outcome: {outcome[-400:]}"
+    assert "dsh-freehand-compact] Compacted" in outcome, f"outcome: {outcome[-400:]}"
     root_client.request("session/close", {"sessionId": session}, timeout=180)
