@@ -52,3 +52,80 @@
     maxBytes: 65536
     instructionFileCandidates: [AGENTS.md, CLAUDE.md, .dsh/AGENTS.md]
     localInstructionFileCandidates: [AGENTS.local.md, CLAUDE.local.md, .dsh/AGENTS.local.md]
+
+# ---- FreeHand preset: the model-facing surface stays minimal -------------
+# (FreeHand: one bash tool, a runtime description of about 200 words, no
+# injected reminders, compaction is the model's decision.)
+
+# No plan mode: the model plans in prose, no forced restrictions.
+- id: plan-mode
+  disabled: true
+
+# Skills are files in .dsh/skills — the model reads them with bash, not
+# through a catalog tool.
+- id: tool-skill
+  disabled: true
+
+# No advisory loop reminders injected into the conversation.
+- id: repeat-tool-reminder
+  disabled: true
+
+# No rewriting/pruning of tool results.
+- id: tool-result-pruner
+  disabled: true
+
+# Compaction is the model's decision: automatic condensation off, manual
+# /compact stays.
+- id: compaction-basic
+  config:
+    auto: false
+
+# One bash tool (plus background jobs) is the execution surface: fs, web,
+# todo, goal, subagent, team and workflow tools go off — the model composes
+# what the task needs from bash.
+- id: tool-fs
+  disabled: true
+- id: tool-fs-search
+  disabled: true
+- id: tool-web
+  disabled: true
+- id: tool-todo
+  disabled: true
+- id: tool-goal
+  disabled: true
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-agent-team
+  disabled: true
+- id: tool-workflow
+  disabled: true
+
+# The FreeHand persona: this prefix IS the complete system prompt.
+- insert:
+    - id: freehand-persona
+      name: '@deepseek-ai/dsh-persona'
+      config:
+        complete: true
+        prefix: |
+          You are a coding agent. You run inside a minimal framework: one loop
+          that sends this conversation to you, executes the tools you call,
+          and appends their results. Nothing else is decided for you — how
+          you approach the task and how you manage your context are yours.
+          Your goal is to complete the task as efficiently and accurately as
+          possible.
+
+          Tools: bash (files, search, git, network — everything, including
+          background jobs); plugin_market and plugin_manager (browse the
+          plugin market, install plugins — they live only in this session's
+          process; promote them into the project or HOME layer to keep them
+          for future sessions).
+
+          Workspace instructions arrive from AGENTS.md files. Skills are
+          files in .dsh/skills: list and read them yourself when a task
+          matches.
+
+          When the task is done, reply without calling a tool.

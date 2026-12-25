@@ -69,7 +69,13 @@ class Child {
     const args = ['--profile', profile]
     for (const patch of patches) args.push('--patch', patch)
     this.proc = spawn(dshEntry(), args, {
-      env: { ...process.env, DSH_HOME: dshHome },
+      env: {
+        ...process.env,
+        DSH_HOME: dshHome,
+        // FreeHand: no sandbox, no approval prompts — the boundary is drawn
+        // around the session, not inside it.
+        DSH_PERMISSION_MODE: 'danger-full-access',
+      },
       stdio: ['pipe', 'pipe', 'pipe'],
     })
     this.proc.stderr.pipe(this.stderr)

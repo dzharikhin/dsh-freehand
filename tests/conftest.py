@@ -6,6 +6,7 @@ default) through the ``FREEHAND_DSH_*`` env overrides resolved in
 LLM turns (zai / glm-5.3), so they are skipped without ``ZAI_TOKEN``.
 """
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -37,8 +38,12 @@ def stand():
 
 @pytest.fixture(scope="session")
 def market_setup(stand):
-    """Local market with dsh-proto-dice published and an HTTP server running."""
+    """Local market (rebuilt fresh each run) with dsh-proto-dice published."""
+    import shutil
+
     market_dir = paths.market_dir()
+    if market_dir.exists():
+        shutil.rmtree(market_dir)
     dice = paths.repo_root() / "examples" / "dsh-proto-dice"
     port = _bind_port()
     registry_base = paths.market_registry_base(port)
@@ -46,8 +51,10 @@ def market_setup(stand):
     server, bound = market.start_server_thread(market_dir, port)
     os.environ["FREEHAND_DSH_MARKET_PORT"] = str(bound)
     os.environ["FREEHAND_DSH_MARKET_INDEX"] = f"http://127.0.0.1:{bound}/index.json"
+    dice_version = json.loads((dice / "package.json").read_text())["version"]
     yield {"server": server, "port": bound, "registry_base": registry_base,
-           "index_url": os.environ["FREEHAND_DSH_MARKET_INDEX"]}
+           "index_url": os.environ["FREEHAND_DSH_MARKET_INDEX"],
+           "dice_version": dice_version}
     server.shutdown()
 
 

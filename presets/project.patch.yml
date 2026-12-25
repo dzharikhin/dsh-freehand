@@ -1,11 +1,14 @@
-# freehand-dsh project layer — the default for every NEW session of this
-# project. Edit freely with bash: live sessions are untouched, new sessions
-# read this file at spawn (layer order: HOME patch, then this one — later
-# wins).
+# freehand-dsh project layer — shared by every session of this project.
+# Edit freely with bash: new sessions read this file at spawn, and running
+# sessions pick changes up through dsh's live config reload (HMR). Layer
+# order: HOME patch, then this one — later wins.
+#
+# The file is ONE YAML list. `[]` below is the empty-list placeholder:
+# when adding your first row, REPLACE it (do not append after it).
 #
 # Promote a plugin for this project:
 #   1. cd .dsh && pnpm add <name>@<version>
-#   2. add an insert row naming the installed module, e.g.
+#   2. replace `[]` with an insert row naming the installed module:
 #      - insert:
 #          - id: tool-<id>
 #            name: './node_modules/<name>/lib/index.js'

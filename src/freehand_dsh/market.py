@@ -45,13 +45,30 @@ def _pack_tarball(pkg_dir: Path) -> bytes:
 
 
 def publish(pkg_dir: Path, market_dir: Path, registry_base: str) -> dict:
-    """Publish one plugin package into the local market. Returns the entry."""
+    """Publish one plugin package into the local market. Returns the entry.
+
+    Versions are immutable: republishing a version with different content
+    raises (npm clients cache by name@version, so mutable tarballs corrupt
+    installs silently). Bump the package version instead.
+    """
     pkg_dir = Path(pkg_dir).resolve()
     manifest = json.loads((pkg_dir / "package.json").read_text())
     name = manifest["name"]
     version = manifest["version"]
     registry_dir = market_dir / "npm" / name
     tar_dir = registry_dir / "-"
+    meta_path = registry_dir / "meta.json"
+    if meta_path.exists():
+        existing = json.loads(meta_path.read_text())
+        old = existing.get("versions", {}).get(version)
+        if old is not None:
+            tarball = _pack_tarball(pkg_dir)
+            if old["dist"].get("integrity") != _sha512_integrity(tarball):
+                raise ValueError(
+                    f"market version conflict: {name}@{version} already published with "
+                    "different content — bump the package version"
+                )
+            return {"name": name, "version": version, "tarball": old["dist"]["tarball"]}
     registry_dir.mkdir(parents=True, exist_ok=True)
     tar_dir.mkdir(exist_ok=True)
 
@@ -60,7 +77,6 @@ def publish(pkg_dir: Path, market_dir: Path, registry_base: str) -> dict:
     tar_path.write_bytes(tarball)
     tarball_url = f"{registry_base}{name}/-/{tar_path.name}"
 
-    meta_path = registry_dir / "meta.json"
     meta = json.loads(meta_path.read_text()) if meta_path.exists() else {
         "name": name,
         "dist-tags": {},

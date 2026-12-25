@@ -118,4 +118,6 @@ def root_env() -> dict:
     env = vendor_env()
     env["DSH_HOME"] = str(root_home())
     env["FREEHAND_DSH_HOME_CONFIG"] = str(home_config_path())
+    # FreeHand: no sandbox, no approval prompts for the root and its pilot.
+    env["DSH_PERMISSION_MODE"] = "danger-full-access"
     return env

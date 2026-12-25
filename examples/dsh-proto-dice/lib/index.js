@@ -1,15 +1,21 @@
-// dsh-proto-dice: one model-facing tool for the freehand-dsh market.
-import { defineTool } from '@deepseek-ai/dsh-tools'
-
+// dsh-proto-dice: one model-facing tool for the freehand-dsh local market.
+//
+// Deliberately dependency-free: a plain tool object (JSON Schema parameters,
+// like defineTool produces) so the plugin loads from any node_modules
+// location — the project layer (.dsh/node_modules) has no access to dsh's
+// own packages, so example plugins must not import @deepseek-ai/*.
 export const inject = ['tools']
 
 export function apply(ctx) {
-  ctx.tools.register(defineTool({
+  ctx.tools.register({
     name: 'dice_roll',
     description: 'Roll dice and report the individual rolls and their total.',
     parameters: {
-      count: { type: 'integer', description: 'How many dice to roll (1-10, default 1).' },
-      sides: { type: 'integer', description: 'Sides per die (2-100, default 6).' },
+      type: 'object',
+      properties: {
+        count: { type: 'integer', description: 'How many dice to roll (1-10, default 1).' },
+        sides: { type: 'integer', description: 'Sides per die (2-100, default 6).' },
+      },
     },
     output: {
       schema: { type: 'string' },
@@ -21,5 +27,5 @@ export function apply(ctx) {
       const rolls = Array.from({ length: count }, () => 1 + Math.floor(Math.random() * sides))
       return `rolls=[${rolls.join(',')}] total=${rolls.reduce((a, b) => a + b, 0)} (d${sides})`
     },
-  }))
+  })
 }

@@ -8,10 +8,21 @@ extend, and where it applies:
 - HOME layer (`{{HOME_CONFIG}}`): the global default for all NEW sessions
   everywhere. Edit it with bash when a change should outlive this project;
   keep the provider row (keys come from the environment).
-- Project layer (`.dsh/cordis.patch.yml` + `.dsh/package.json`): the default
-  for NEW sessions of THIS project. Edit with bash. Promote a plugin:
-  `cd .dsh && pnpm add <name>@<version>`, then an insert row in
-  `.dsh/cordis.patch.yml` naming the module.
+- Project layer (`.dsh/cordis.patch.yml` + `.dsh/package.json`): shared by
+  every session of THIS project. Edit with bash: new sessions read the file
+  at spawn, and running sessions pick the change up through dsh's live
+  config reload. Promote a plugin:
+  `cd .dsh && pnpm add <name>@<version>` (add `--registry <url>` with the
+  registry from the market listing when it differs from .npmrc), then in
+  `.dsh/cordis.patch.yml` REPLACE the `[]` placeholder with an insert row
+  (the file must stay one YAML list — never append after `[]`):
+  ```
+  - insert:
+      - id: tool-<id>
+        name: './node_modules/<name>/lib/index.js'
+  ```
+  The `name` MUST be this file-relative path — a bare module name resolves
+  only from session profiles, not from the project layer.
 - Session layer: install plugins through `plugin_manager` — they live only in
   this session's process; no other session sees them.
 - Never write credentials into these files; provider keys resolve from the
