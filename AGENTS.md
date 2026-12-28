@@ -36,6 +36,15 @@ repo root): child `DSH_HOME=<repo>/state`, logs `state/logs/`, registry
 `${XDG_RUNTIME_DIR:-/tmp}/dsh-freehand-<hash8>.sock` with the pointer file
 `state/root.sock`. The pilot child (`fh-pilot`) also lives under `state/`.
 
+No session may dead-end in the router: `session/load` of a live session is
+idempotent; a child that dies without `session/close` is dropped from the
+live map (reload respawns it from the durable store); closing always wins,
+killing an unresponsive child; prompt timeouts
+(`FREEHAND_PROMPT_TIMEOUT_MS`, 30 min default; `FREEHAND_CALL_TIMEOUT_MS`
+for routing calls) abandon the reply, never the session — late responses
+are logged. The integration test for all of this lives on `dev`
+(`tests/acp-sandbox.test.mjs`, stub children, no LLM).
+
 ## Repository layout (master = runtime only)
 
 - `cordis.patch.yml` — FreeHand preset + project layer. Sessions never edit
