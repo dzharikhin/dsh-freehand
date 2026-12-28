@@ -23,6 +23,15 @@
  *     (curl --unix-socket …): status, sessions list/new/resume/send/close,
  *     child log tails. The socket path is written to <clone>/state/root.sock.
  *
+ * No session may dead-end in this router: `session/load` for a session that
+ * is already live here is idempotent (the live session is returned, not an
+ * error); a child that dies without session/close is dropped from the live
+ * map, so reload respawns it from the durable store; closing always wins,
+ * killing an unresponsive child. A prompt that outruns PROMPT_TIMEOUT (30
+ * min default, FREEHAND_PROMPT_TIMEOUT_MS to override) only abandons the
+ * reply — the child keeps working, its late response is logged, and the
+ * session stays reachable.
+ *
  * All repo paths resolve from this file's own location (import.meta.url):
  * the router always serves the clone it was loaded from.
  */
@@ -62,9 +71,21 @@ const SOCK_POINTER = join(STATE_DIR, 'root.sock')
 const PROMOTED_LIST = join(REPO_ROOT, 'promoted.txt')
 const GENERATED_PATCH = join(STATE_DIR, 'promoted.generated.patch.yml')
 
+/** Env-provided timeout in ms; garbage and non-positive values fall back. */
+const positiveMsFromEnv = (name, fallback) => {
+  const parsed = Number(process.env[name])
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
+}
+
 const BOOT_TIMEOUT = 240_000
-const CALL_TIMEOUT = 120_000
-const PROMPT_TIMEOUT = 900_000
+// CALL_TIMEOUT bounds routing calls (session/close etc.); a hung child
+// must not pin a close forever — FREEHAND_CALL_TIMEOUT_MS to override.
+const CALL_TIMEOUT = positiveMsFromEnv('FREEHAND_CALL_TIMEOUT_MS', 120_000)
+// One agent turn (edits, builds, test runs) easily outruns a quarter hour.
+// 30 min default; FREEHAND_PROMPT_TIMEOUT_MS overrides (ms, > 0). The
+// timeout abandons the reply, never the session: the child keeps working,
+// the late response is logged, session/load stays idempotent.
+const PROMPT_TIMEOUT = positiveMsFromEnv('FREEHAND_PROMPT_TIMEOUT_MS', 1_800_000)
 
 const logLine = (kind, data) => {
   try {
@@ -149,15 +170,17 @@ class Child {
     this.recorders = []
     this.onNotification = () => {}
     this.onRequest = () => {}
+    this.onExit = () => {}
     this.dead = false
-    this.proc.on('exit', () => {
+    this.proc.on('exit', (code, signal) => {
       this.dead = true
       for (const waiter of this.pending.values()) {
         clearTimeout(waiter.timer)
         waiter.reject(new Error(`acp-sandbox: child ${profile} exited`))
       }
       this.pending.clear()
-      logLine('child-exit', { profile })
+      logLine('child-exit', { profile, code, signal })
+      try { this.onExit(this) } catch { /* router cleanup must never break the child */ }
     })
     const rl = createInterface({ input: this.proc.stdout })
     rl.on('line', (line) => this.handleLine(line))
@@ -175,6 +198,11 @@ class Child {
         clearTimeout(waiter.timer)
         if ('error' in msg) waiter.reject(new Error(String(msg.error?.message ?? msg.error)))
         else waiter.resolve(msg.result)
+      } else {
+        // Nobody waits for this response: the request timed out upstream
+        // while the child kept working. The reply is dropped, the work is
+        // not — log it so a run that actually finished is visible.
+        logLine('late-response', { profile: this.profile, id: msg.id })
       }
       return
     }
@@ -201,7 +229,7 @@ class Child {
         this.pending.delete(id)
         reject(new Error(`acp-sandbox: child ${this.profile}: ${method} timed out`))
       }, timeout)
-      this.pending.set(id, { resolve, timer, reject })
+      this.pending.set(id, { resolve, timer, reject, method })
       this.send({ jsonrpc: '2.0', id, method, params: params ?? {} })
     })
   }
@@ -211,6 +239,7 @@ class Child {
   }
 
   stop() {
+    if (this.dead) return
     try { this.proc.stdin.end() } catch { /* already closed */ }
     const proc = this.proc
     const killTimer = setTimeout(() => { try { proc.kill('SIGKILL') } catch { /* gone */ } }, 8_000)
@@ -270,7 +299,13 @@ export function apply(ctx, config = {}) {
     })
     let err = ''
     proc.stderr.on('data', (chunk) => { err += String(chunk) })
+    // Bounded even on a hung spawn: a load must never hang forever.
+    const timer = setTimeout(() => {
+      try { proc.kill('SIGKILL') } catch { /* gone */ }
+      reject(new Error(`acp-sandbox: profile creation timed out: ${profile}`))
+    }, BOOT_TIMEOUT)
     proc.on('exit', (code) => {
+      clearTimeout(timer)
       if (code === 0) resolve()
       else reject(new Error(`acp-sandbox: profile creation failed: ${err.slice(0, 300)}`))
     })
@@ -285,15 +320,33 @@ export function apply(ctx, config = {}) {
       logLine('forward-request', { profile: owner.profile, method: msg.method })
       writeUpstream({ ...msg, id })
     }
+    child.onExit = (dead) => {
+      // A child that died without session/close (crash, OOM kill, manual
+      // kill) must not stay "active" forever: drop its session so a later
+      // load can respawn it from the durable store.
+      for (const [sid, entry] of children) {
+        if (entry === dead) {
+          children.delete(sid)
+          logLine('session-dropped', { session: sid, profile: dead.profile })
+        }
+      }
+    }
     return child
   }
 
   const ensurePilot = async () => {
-    if (pilot !== undefined) return pilot
+    if (pilot !== undefined && !pilot.dead) return pilot
+    pilot = undefined
     const profile = 'fh-pilot'
     if (!existsSync(join(STATE_DIR, 'profiles', profile))) await createProfile(profile, STATE_DIR)
-    pilot = wire(new Child(profile, STATE_DIR, layout().patches))
-    pilotInitialize = await pilot.request('initialize', { protocolVersion: 1, clientCapabilities: {} }, BOOT_TIMEOUT)
+    const candidate = wire(new Child(profile, STATE_DIR, layout().patches))
+    try {
+      pilotInitialize = await candidate.request('initialize', { protocolVersion: 1, clientCapabilities: {} }, BOOT_TIMEOUT)
+    } catch (error) {
+      candidate.stop()
+      throw error
+    }
+    pilot = candidate
     logLine('pilot-ready', { profile })
     return pilot
   }
@@ -309,21 +362,37 @@ export function apply(ctx, config = {}) {
     const { state, patches } = layout()
     await createProfile(profile, state)
     const child = wire(new Child(profile, state, patches))
-    await child.request('initialize', { protocolVersion: 1, clientCapabilities: {} }, BOOT_TIMEOUT)
-    const result = await child.request('session/new', { mcpServers: [], cwd, ...params }, BOOT_TIMEOUT)
-    const sessionId = result.sessionId
-    child.sessionId = sessionId
-    children.set(sessionId, child)
-    registry.set(sessionId, { profile, cwd, dshHome: state })
+    let result
+    try {
+      await child.request('initialize', { protocolVersion: 1, clientCapabilities: {} }, BOOT_TIMEOUT)
+      result = await child.request('session/new', { mcpServers: [], cwd, ...params }, BOOT_TIMEOUT)
+      child.sessionId = result.sessionId
+      children.set(result.sessionId, child)
+    } catch (error) {
+      // A half-booted child must not leak: stop it before failing the call.
+      child.stop()
+      throw error
+    }
+    registry.set(result.sessionId, { profile, cwd, dshHome: state })
     saveRegistry()
-    logLine('session-new', { session: sessionId, profile, dshHome: state, patches })
+    logLine('session-new', { session: result.sessionId, profile, dshHome: state, patches })
     return result
   }
 
   const resumeSessionCore = async (params) => {
     const sessionId = params?.sessionId
-    if (children.has(sessionId)) {
-      throw new Error(`session is already active: ${sessionId}`)
+    const live = children.get(sessionId)
+    if (live !== undefined) {
+      if (!live.dead) {
+        // Idempotent load: the client is re-attaching to a session this
+        // router already serves (a retry after a slow prompt, a re-opened
+        // tab). Erroring here used to strand the client — the only way out
+        // was a router restart; the live session is the answer.
+        logLine('session-already-live', { session: sessionId, profile: live.profile })
+        return { sessionId }
+      }
+      // Dead child the exit hook has not reached yet: drop it, respawn.
+      children.delete(sessionId)
     }
     const entry = registry.get(sessionId)
     const cwd = entry !== undefined ? entry.cwd : (params?.cwd || PROJECT_ROOT)
@@ -334,11 +403,21 @@ export function apply(ctx, config = {}) {
     const profile = entry !== undefined ? entry.profile : 'sess-' + randomUUID().slice(0, 8)
     if (!existsSync(join(state, 'profiles', profile))) await createProfile(profile, state)
     const child = wire(new Child(profile, state, patches))
-    await child.request('initialize', { protocolVersion: 1, clientCapabilities: {} }, BOOT_TIMEOUT)
-    // session/load is translated to a fresh child plus session/resume.
-    const result = await child.request('session/resume', { mcpServers: [], ...params }, BOOT_TIMEOUT)
-    child.sessionId = sessionId
-    children.set(sessionId, child)
+    let result
+    try {
+      await child.request('initialize', { protocolVersion: 1, clientCapabilities: {} }, BOOT_TIMEOUT)
+      // session/load is translated to a fresh child plus session/resume.
+      result = await child.request('session/resume', { mcpServers: [], ...params }, BOOT_TIMEOUT)
+      child.sessionId = sessionId
+      const previous = children.get(sessionId)
+      children.set(sessionId, child)
+      // A concurrent duplicate load raced us to the same session: the
+      // loser's child would leak — stop it, the winner owns the session.
+      if (previous !== undefined && previous !== child) previous.stop()
+    } catch (error) {
+      child.stop()
+      throw error
+    }
     if (entry === undefined) {
       registry.set(sessionId, { profile, cwd, dshHome: state })
       saveRegistry()
@@ -375,11 +454,22 @@ export function apply(ctx, config = {}) {
     if (child === undefined) {
       throw new Error(`no live session: ${sessionId}`)
     }
-    const result = await child.request('session/close', { sessionId }, CALL_TIMEOUT)
+    let result = {}
+    try {
+      result = await child.request('session/close', { sessionId }, CALL_TIMEOUT) ?? {}
+    } catch (error) {
+      // Unresponsive or dead child: the close still wins — session state
+      // lives in the durable store, killing the process is safe recovery.
+      logLine('session-close-forced', {
+        session: sessionId,
+        profile: child.profile,
+        reason: String(error?.message ?? error),
+      })
+    }
     children.delete(sessionId)
     child.stop()
     logLine('session-closed', { session: sessionId })
-    return result ?? {}
+    return result
   }
 
   const sendCore = async (sessionId, text) => {
@@ -475,22 +565,33 @@ export function apply(ctx, config = {}) {
       respondError(msg.id, `sandbox: no live session: ${params.sessionId}`)
       return
     }
-    if (msg.method === 'session/prompt' && !registry.get(params.sessionId)?.title) {
+    if (msg.method === 'session/prompt') {
       const entry = registry.get(params.sessionId)
       const first = (params.prompt ?? []).find((block) => block?.type === 'text')
-      if (first?.text) {
+      if (entry !== undefined && !entry.title && first?.text) {
         entry.title = String(first.text).slice(0, 60)
         saveRegistry()
       }
     }
     const timeout = msg.method === 'session/prompt' ? PROMPT_TIMEOUT : CALL_TIMEOUT
-    const result = await child.request(msg.method, params, timeout)
-    respond(msg.id, result)
+    let result
+    let failure
+    try {
+      result = await child.request(msg.method, params, timeout)
+    } catch (error) {
+      failure = String(error?.message ?? error)
+    }
     if (msg.method === 'session/close') {
+      // Closing always wins, even for a gone or hung child: the session
+      // state is durable, the process is disposable.
       children.delete(params.sessionId)
       child.stop()
-      logLine('session-closed', { session: params.sessionId })
+      logLine('session-closed', { session: params.sessionId, ...(failure ? { forced: failure } : {}) })
+      respond(msg.id, result ?? {})
+      return
     }
+    if (failure !== undefined) respondError(msg.id, `sandbox: ${failure}`)
+    else respond(msg.id, result)
   }
 
   const forwardNotification = (msg) => {
@@ -628,6 +729,7 @@ export function apply(ctx, config = {}) {
   if (SOCK_PATH !== '') startControlSocket()
 
   const disposeAll = () => {
+    const live = children.size
     for (const child of children.values()) child.stop()
     children.clear()
     if (pilot !== undefined) pilot.stop()
@@ -637,7 +739,8 @@ export function apply(ctx, config = {}) {
       try { rmSync(SOCK_PATH, { force: true }) } catch { /* gone */ }
       try { rmSync(SOCK_POINTER, { force: true }) } catch { /* gone */ }
     }
-    logLine('sandbox-exit', { children: children.size })
+    // Log the real live count (after clear it would always read 0).
+    logLine('sandbox-exit', { children: live })
     return Promise.resolve()
   }
   // ctx.effect(fn) runs fn as the effect body; the RETURNED function is the
