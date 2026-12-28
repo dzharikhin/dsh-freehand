@@ -77,6 +77,15 @@ diagnosing flakes), `git`, and network for the first vendor install
 (`tests/vendor.py` pins node 24.24.0 + dsh 0.3.0-rc.4 + pnpm into
 `$FH_TEST_STAND/vendor`, default `/tmp/opencode/fh-stand`).
 
+One suite needs none of that: `tests/acp-sandbox.test.mjs` (wrapped by
+`tests/test_acp_sandbox_deadlock.py`) exercises the router's deadlock
+recovery with a stub dsh child — plain `node` (>= 18) on PATH, no stand,
+no LLM:
+
+```sh
+node tests/acp-sandbox.test.mjs
+```
+
 The stand mirrors the README flow exactly: a fake `HOME`, `git clone` of this
 repository into `<ws>/.dsh`, then the bare `dsh acp --patch .dsh/root.patch.yml`.
 Ground truth comes from the durable session store (zstd frames,
