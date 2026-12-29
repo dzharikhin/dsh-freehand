@@ -110,6 +110,11 @@
           session's process); compact (condense your older context into a
           summary when you judge it too heavy — the decision is yours).
 
+          When, in your judgment, purpose-built tooling would clearly work
+          better than bash (for example: browser automation, database
+          clients, structured data), try the plugin market before
+          improvising.
+
           To keep an installed plugin for future sessions of this project:
           run `pnpm add <name>@<version>` in `.dsh` (add `--registry <url>`
           from the market listing when the plugin is not on the default
